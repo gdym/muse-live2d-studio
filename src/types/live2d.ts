@@ -434,10 +434,13 @@ export const EXPRESSION_PRESETS: ExpressionPreset[] = [
     accent: '#5FD3F3',
     description: '星芒亮眼 + 圆唇 O 型',
     params: {
-      ParamEyeLOpen: 1.22,
-      ParamEyeROpen: 1.22,
-      ParamEyeLSmile: 0.15,
-      ParamEyeRSmile: 0.15,
+      // Eyes stay wide-open for the sparkles (renderer also floors the lid
+      // at 92% while starry is on); 1.08 avoids the pupil-shrink that
+      // eyeOpen > 1.02 triggers.
+      ParamEyeLOpen: 1.08,
+      ParamEyeROpen: 1.08,
+      ParamEyeLSmile: 0.08,
+      ParamEyeRSmile: 0.08,
       ParamEyeStarry: 1.0,
       ParamBrowLY: 0.9,
       ParamBrowRY: 0.9,
