@@ -391,3 +391,22 @@ html.pet-transparent-mode #root {
   overflow: hidden;
   user-select: none;
 }
+
+/* Mobile topbar: at phone widths the brand + character switcher + status
+   pill + six icon buttons overflowed and text was clipped mid-glyph.
+   Shrink gracefully instead: smaller icon buttons, tighter gaps, and the
+   online-count label (least important text) hides below 480px. */
+@media (max-width: 479px) {
+  .mobile-topbar {
+    gap: 0.25rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .mobile-topbar .topbar-online-label {
+    display: none;
+  }
+  .mobile-topbar .md3-interactive {
+    width: 2rem;
+    height: 2rem;
+  }
+}
