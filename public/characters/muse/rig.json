@@ -86,7 +86,7 @@
         "x": 113,
         "y": 463,
         "w": 255,
-        "h": 669
+        "h": 400
       },
       "visible": true,
       "opacity": 1
@@ -108,7 +108,7 @@
         "x": 498,
         "y": 463,
         "w": 255,
-        "h": 427
+        "h": 400
       },
       "visible": true,
       "opacity": 1
@@ -328,8 +328,8 @@
       "bounds": {
         "x": 246,
         "y": 310,
-        "w": 154,
-        "h": 99
+        "w": 159,
+        "h": 101
       },
       "visible": true,
       "opacity": 1
@@ -932,10 +932,10 @@
       "meshRows": 2,
       "src": "./characters/muse/parts/mouth_closed.png",
       "bounds": {
-        "x": 438,
-        "y": 425,
-        "w": 35,
-        "h": 14
+        "x": 437,
+        "y": 424,
+        "w": 37,
+        "h": 16
       },
       "visible": true,
       "opacity": 1
@@ -999,9 +999,9 @@
       "src": "./characters/muse/parts/maid_headdress.png",
       "bounds": {
         "x": 214,
-        "y": 109,
+        "y": 84,
         "w": 374,
-        "h": 185
+        "h": 206
       },
       "visible": true,
       "opacity": 1
@@ -1043,9 +1043,9 @@
       "src": "./characters/muse/parts/hair_side_R.png",
       "bounds": {
         "x": 208,
-        "y": 198,
+        "y": 209,
         "w": 182,
-        "h": 449
+        "h": 438
       },
       "visible": true,
       "opacity": 1
@@ -1065,9 +1065,9 @@
       "src": "./characters/muse/parts/hair_side_L.png",
       "bounds": {
         "x": 452,
-        "y": 314,
-        "w": 142,
-        "h": 301
+        "y": 444,
+        "w": 94,
+        "h": 171
       },
       "visible": true,
       "opacity": 1
@@ -1086,10 +1086,10 @@
       "meshRows": 10,
       "src": "./characters/muse/parts/hair_bangs.png",
       "bounds": {
-        "x": 276,
-        "y": 80,
-        "w": 315,
-        "h": 368
+        "x": 250,
+        "y": 78,
+        "w": 365,
+        "h": 370
       },
       "visible": true,
       "opacity": 1
