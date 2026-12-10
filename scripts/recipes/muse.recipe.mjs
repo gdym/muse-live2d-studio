@@ -200,15 +200,90 @@ exprPout = alignToMaster(exprPout, master, isSkin, FACE_BOX, 'exprPout face');
   }
 }
 
-// ---------- face landmarks (measured on master) ----------
+// ---------- face landmarks (measured on master, symmetrized) ----------
+// The generated master is measurably asymmetric (iris midpoint x=422 vs face
+// axis 432, mouth centroid x=455). Fix round 2: measure everything, place the
+// cleaner eye/brow symmetrically around the face axis and mirror it, and
+// recenter nose/mouth on the axis. Face axis = face_base bounds center,
+// shifted onto the canvas/body center line (432).
 
-const eyeRBox = { x0: 248, y0: 312, x1: 402, y1: 408 };
-const eyeLBox = { x0: 452, y0: 312, x1: 598, y1: 408 };
-const eyeRCenter = [316, 363];
-const eyeLCenter = [512, 363];
-const mouthCenter = [432, 418];
-const headPivot = [432, 450];
-const neckPivot = [432, 478];
+const AXIS = 432;
+const eyeRBox = { x0: 225, y0: 300, x1: 415, y1: 420 };
+const eyeLBox = { x0: 445, y0: 300, x1: 635, y1: 420 };
+const headPivot = [AXIS, 450];
+const neckPivot = [AXIS, 478];
+
+function mirrorX(png, axis) {
+  const out = createEmpty(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const sx = Math.round(2 * axis - x);
+      if (sx < 0 || sx >= W) continue;
+      const si = (y * W + sx) * 4;
+      const di = (y * W + x) * 4;
+      out.data[di] = png.data[si];
+      out.data[di + 1] = png.data[si + 1];
+      out.data[di + 2] = png.data[si + 2];
+      out.data[di + 3] = png.data[si + 3];
+    }
+  }
+  return out;
+}
+
+// Feather a part's alpha border (3px ramp based on distance to the nearest
+// transparent pixel, approximated by two erosion passes) so extracted mouth
+// parts don't show a hard rectangular edge against the skin.
+function featherAlphaEdges(png, px = 3) {
+  const out = createEmpty(W, H);
+  out.data.set(png.data);
+  const bb = bboxOf(png, () => true, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  if (!bb) return out;
+  const dist = new Float32Array(W * H).fill(99);
+  for (let y = bb.y; y < bb.y + bb.h; y++) {
+    for (let x = bb.x; x < bb.x + bb.w; x++) {
+      if (png.data[(y * W + x) * 4 + 3] <= 40) dist[y * W + x] = 0;
+    }
+  }
+  for (let pass = 0; pass < px; pass++) {
+    const prev = Float32Array.from(dist);
+    for (let y = bb.y; y < bb.y + bb.h; y++) {
+      for (let x = bb.x; x < bb.x + bb.w; x++) {
+        if (prev[y * W + x] > pass) {
+          const near =
+            (x > 0 && prev[y * W + x - 1] <= pass) ||
+            (x < W - 1 && prev[y * W + x + 1] <= pass) ||
+            (y > 0 && prev[(y - 1) * W + x] <= pass) ||
+            (y < H - 1 && prev[(y + 1) * W + x] <= pass);
+          if (near) dist[y * W + x] = pass + 1;
+        }
+      }
+    }
+  }
+  for (let y = bb.y; y < bb.y + bb.h; y++) {
+    for (let x = bb.x; x < bb.x + bb.w; x++) {
+      const i = (y * W + x) * 4;
+      if (out.data[i + 3] <= 40) continue;
+      const d = dist[y * W + x];
+      if (d <= px) out.data[i + 3] = Math.round(out.data[i + 3] * (d / (px + 1)));
+    }
+  }
+  return out;
+}
+
+function alphaCentroid(png, box) {
+  let sx = 0, sy = 0, n = 0;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = (y * W + x) * 4;
+      if (png.data[i + 3] > 40) { sx += x; sy += y; n++; }
+    }
+  }
+  return n ? [sx / n, sy / n, n] : null;
+}
+
+function alphaBBox(png) {
+  return bboxOf(png, () => true, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+}
 
 // ---------- eye split (adapted from process_rig splitCommercialEye) ----------
 
@@ -336,26 +411,37 @@ function splitEye(src, box) {
     return out;
   };
   const upBot = interp(upBotF, -1, (x) => (irisTop[x] < 9999 ? irisTop[x] - 3 : cy - ry));
-  const lowTop = interp(lowTopF, 9999, (x) => (irisBot[x] >= 0 ? irisBot[x] + 2 : cy + ry * 0.9));
+  // Lower boundary fallback stays close under the iris (cy + 0.72*ry): the old
+  // cy + 0.9*ry fallback let the sclera hang below the lower lash line near the
+  // inner corner, which rendered as a white tear streak on the cheek.
+  const lowTop = interp(lowTopF, 9999, (x) => (irisBot[x] >= 0 ? irisBot[x] + 1 : cy + ry * 0.72));
   const cornerMidY = (xIn) => {
     const t = Math.round(upBot[xIn]) + 1;
     const b = Math.round(lowTop[xIn]) - 1;
     return (t + b) / 2;
   };
-  const midL = cornerMidY(Math.min(xMax, xMin + 9));
-  const midR = cornerMidY(Math.max(xMin, xMax - 9));
+  const midL = cornerMidY(Math.min(xMax, xMin + 12));
+  const midR = cornerMidY(Math.max(xMin, xMax - 12));
   for (let x = xMin; x <= xMax; x++) {
     let topY = Math.max(y0, Math.round(upBot[x]) + 1);
     let botY = Math.min(y1, Math.round(lowTop[x]) - 1);
-    if (irisBot[x] >= 0) botY = Math.min(botY, irisBot[x] + 3);
-    // almond corner pinch: blend the span toward the corner point over the
-    // outer 9 columns so the white corners end in points, not wedges
+    // hard caps: never below the detected lower lash, never more than 2px
+    // below the iris bottom in this column
+    if (lowTopF[x] < 9999) botY = Math.min(botY, lowTopF[x] - 1);
+    if (irisBot[x] >= 0) botY = Math.min(botY, irisBot[x] + 2);
+    // almond corner pinch over the outer 16 columns; the last 5 columns are
+    // clamped to a point around the corner midline so no white tab can hang
+    // below the inner corner
     const endDist = Math.min(x - xMin, xMax - x);
-    if (endDist < 9) {
+    if (endDist < 16) {
       const cm = x - xMin <= xMax - x ? midL : midR;
-      const k = (endDist + 1) / 10;
+      const k = (endDist + 1) / 17;
       topY = Math.round(cm - (cm - topY) * k);
       botY = Math.round(cm + (botY - cm) * k);
+      if (endDist < 5) {
+        topY = Math.max(topY, Math.round(cm) - 3);
+        botY = Math.min(botY, Math.round(cm) + 3);
+      }
     }
     if (botY < topY) continue;
     const span = Math.max(1, botY - topY);
@@ -367,7 +453,9 @@ function splitEye(src, box) {
       sclera.data[i + 1] = Math.round(253 - shadow * 22);
       sclera.data[i + 2] = 255;
       const edgeDist = Math.min(y - topY, botY - y);
-      sclera.data[i + 3] = edgeDist === 0 ? 150 : edgeDist === 1 ? 220 : 255;
+      let alpha = edgeDist === 0 ? 150 : edgeDist === 1 ? 220 : 255;
+      if (endDist === 0) alpha = Math.min(alpha, 160);
+      sclera.data[i + 3] = alpha;
     }
   }
 
@@ -417,7 +505,7 @@ function splitEye(src, box) {
       }
     }
   }
-  return { sclera, iris, glow, hlMain, hlSub, lashesUpper, lashesLower, crease, center: [cx, cy] };
+  return { sclera, iris, glow, hlMain, hlSub, lashesUpper, lashesLower, crease, center: [cx, cy], irisCount: count };
 }
 
 function extractStarry(src, box, center) {
@@ -512,17 +600,20 @@ function extractNose(src) {
 }
 
 function buildNeckShadow(bodyInner) {
+  // Fix round 2: widened to span the full jaw width (~185px) so the chin seam
+  // stays covered at every head angle; the old 68px ellipse left the jaw
+  // corners exposed.
   const out = createEmpty(W, H);
-  const ncx = 432, ncy = 466, nrx = 34, nry = 20;
-  for (let y = ncy - 26; y <= ncy + 28; y++) {
-    for (let x = ncx - 40; x <= ncx + 40; x++) {
+  const ncx = AXIS, ncy = 476, nrx = 92, nry = 30;
+  for (let y = ncy - 36; y <= ncy + 38; y++) {
+    for (let x = ncx - 100; x <= ncx + 100; x++) {
       const i = (y * W + x) * 4;
       if (bodyInner.data[i + 3] < 120) continue;
       const d = Math.hypot((x - ncx) / nrx, (y - ncy) / nry);
       if (d < 1.0) {
-        const falloff = Math.pow(1 - d, 1.55);
+        const falloff = Math.pow(1 - d, 1.4);
         out.data[i] = 118; out.data[i + 1] = 84; out.data[i + 2] = 120;
-        out.data[i + 3] = Math.round(falloff * 120);
+        out.data[i + 3] = Math.round(falloff * 135);
       }
     }
   }
@@ -587,7 +678,62 @@ const faceBase = (() => {
     out.data[i + 1] = Math.min(255, Math.round(out.data[i + 1] * gain[1]));
     out.data[i + 2] = Math.min(255, Math.round(out.data[i + 2] * gain[2]));
   }
-  return out;
+  // Fix round 2 (landmarks): shift the face so its bounds center sits exactly
+  // on the face axis; every other face part is then placed relative to AXIS.
+  const fb0 = bboxOf(out, () => true, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  const faceDx = Math.round(AXIS - (fb0.x + fb0.w / 2));
+  const shifted = shiftPng(out, faceDx, 0);
+  console.log(`face_base axis shift dx=${faceDx} bounds=${JSON.stringify(fb0)}`);
+  // Fix round 2 (chin seam): the extraction's hard bottom edge at the jaw
+  // rendered as a straight horizontal seam. Extend skin ~30px below the jaw
+  // curve (longest at the chin center, tapering to the sides) sampling the
+  // skin tone just above the edge, feathering alpha over the last 12px so
+  // the face melts into the neck shadow instead of ending in a cut line.
+  const fb = bboxOf(shifted, () => true, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  // Pre-sample each column's edge skin color, then smooth across columns so
+  // the extension doesn't show vertical striping at close zoom.
+  const edgeColor = new Map();
+  for (let x = fb.x; x < fb.x + fb.w; x++) {
+    let bottomY = -1;
+    for (let y = fb.y + fb.h - 1; y >= fb.y; y--) {
+      if (shifted.data[(y * W + x) * 4 + 3] > 40) { bottomY = y; break; }
+    }
+    if (bottomY < 420) continue;
+    let sr = 255, sg = 231, sb = 214;
+    for (let y = bottomY; y >= bottomY - 14 && y >= 0; y--) {
+      const i = (y * W + x) * 4;
+      if (shifted.data[i + 3] > 200) { sr = shifted.data[i]; sg = shifted.data[i + 1]; sb = shifted.data[i + 2]; break; }
+    }
+    edgeColor.set(x, [bottomY, sr, sg, sb]);
+  }
+  const smoothColor = (x) => {
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let dx = -4; dx <= 4; dx++) {
+      const c = edgeColor.get(x + dx);
+      if (!c) continue;
+      r += c[1]; g += c[2]; b += c[3]; n++;
+    }
+    return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [255, 231, 214];
+  };
+  for (let x = fb.x; x < fb.x + fb.w; x++) {
+    const ec = edgeColor.get(x);
+    if (!ec) continue;
+    const bottomY = ec[0];
+    const extLen = Math.round(30 * Math.max(0.35, 1 - Math.abs(x - AXIS) / 190));
+    const [sr, sg, sb] = smoothColor(x);
+    for (let k = 1; k <= extLen; k++) {
+      const y = bottomY + k;
+      if (y >= H) break;
+      const i = (y * W + x) * 4;
+      if (shifted.data[i + 3] > 40) continue;
+      const feather = k <= extLen - 12 ? 1 : Math.max(0, 1 - (k - (extLen - 12)) / 12);
+      shifted.data[i] = sr;
+      shifted.data[i + 1] = sg;
+      shifted.data[i + 2] = sb;
+      shifted.data[i + 3] = Math.round(255 * feather);
+    }
+  }
+  return shifted;
 })();
 
 // body_inner: sheet1 from neck down (torso underlayer + legs + shoes), excluding arm columns;
@@ -980,36 +1126,111 @@ const hairSideR = copyRegion(sheet3, (x, y, r, g, b) => {
   if (hairBangs.data[(y * W + x) * 4 + 3] > 0) return false;
   return x < MID_X && y >= 200;
 });
-const hairSideL = copyRegion(sheet3, (x, y, r, g, b) => {
-  if (!isHairBlue(r, g, b)) return false;
-  if (ahoge.data[(y * W + x) * 4 + 3] > 0) return false;
-  if (headFinL.data[(y * W + x) * 4 + 3] > 0) return false;
-  if (hairBangs.data[(y * W + x) * 4 + 3] > 0) return false;
-  return x >= MID_X && y >= 200;
+// Fix round 2: sheet3's left side lock extracted to only 94x171 (most of it
+// was claimed by the bangs box) vs the right side's 182x438, so the hair
+// swung asymmetrically and left a gap on the left. Mirror the complete right
+// lock around the face axis — the vertical blue gradient is preserved by a
+// horizontal flip, and both sides now have identical coverage.
+const hairSideL = mirrorX(hairSideR, AXIS);
+
+// ---------- face features (symmetrized around AXIS) ----------
+
+const eyeRawR = splitEye(master, eyeRBox);
+const eyeRawL = splitEye(master, eyeLBox);
+const eyeD = Math.round((Math.abs(eyeRawR.center[0] - AXIS) + Math.abs(eyeRawL.center[0] - AXIS)) / 2);
+const eyeY = Math.round((eyeRawR.center[1] + eyeRawL.center[1]) / 2);
+const eyeRCenter = [AXIS - eyeD, eyeY];
+const eyeLCenter = [AXIS + eyeD, eyeY];
+console.log(`eyes measured R=${eyeRawR.center.map((v) => v.toFixed(1))} (${eyeRawR.irisCount}px) L=${eyeRawL.center.map((v) => v.toFixed(1))} (${eyeRawL.irisCount}px) -> d=${eyeD} eyeY=${eyeY}`);
+
+// Canonical eye = the one with more iris pixels (cleaner, less hair-covered);
+// place it symmetrically and mirror it for the other side so both eyes share
+// one shape at equal height, equidistant from the axis.
+const canonIsL = eyeRawL.irisCount >= eyeRawR.irisCount;
+const canonRaw = canonIsL ? eyeRawL : eyeRawR;
+const canonTarget = canonIsL ? eyeLCenter : eyeRCenter;
+const canonDx = Math.round(canonTarget[0] - canonRaw.center[0]);
+const canonDy = Math.round(canonTarget[1] - canonRaw.center[1]);
+console.log(`canonical eye=${canonIsL ? 'L' : 'R'} shift=(${canonDx}, ${canonDy})`);
+const EYE_KEYS = ['sclera', 'iris', 'glow', 'hlMain', 'hlSub', 'lashesUpper', 'lashesLower', 'crease'];
+const canonEye = {};
+for (const k of EYE_KEYS) canonEye[k] = shiftPng(canonRaw[k], canonDx, canonDy);
+const mirrorEye = {};
+for (const k of EYE_KEYS) mirrorEye[k] = mirrorX(canonEye[k], AXIS);
+const eyeL = canonIsL ? canonEye : mirrorEye;
+const eyeR = canonIsL ? mirrorEye : canonEye;
+
+// Re-align expression sheets by eye landmarks (skin-centroid alignment left
+// them off-axis): happy sheet by iris midpoint, pout sheet by closed-line
+// midpoint, both onto (AXIS, eyeY).
+{
+  const cR = centroidOf(exprHappy, isIrisBlue, eyeRBox);
+  const cL = centroidOf(exprHappy, isIrisBlue, eyeLBox);
+  if (cR && cL) {
+    const dx = Math.round(AXIS - (cR[0] + cL[0]) / 2);
+    const dy = Math.round(eyeY - (cR[1] + cL[1]) / 2);
+    console.log(`align exprHappy by eyes: shift (${dx}, ${dy})`);
+    exprHappy = shiftPng(exprHappy, dx, dy);
+  }
+  const darkLine = (r, g, b) => {
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum < 150 && b - r < 55 && !isHairBlue(r, g, b);
+  };
+  const pR = centroidOf(exprPout, darkLine, { x0: 250, y0: 330, x1: 400, y1: 400 });
+  const pL = centroidOf(exprPout, darkLine, { x0: 455, y0: 330, x1: 595, y1: 400 });
+  if (pR && pL) {
+    const dx = Math.round(AXIS - (pR[0] + pL[0]) / 2);
+    const dy = Math.round(eyeY + 8 - (pR[1] + pL[1]) / 2);
+    console.log(`align exprPout by closed lines: shift (${dx}, ${dy})`);
+    exprPout = shiftPng(exprPout, dx, dy);
+  }
+}
+const canonBox = canonIsL ? eyeLBox : eyeRBox;
+const starryCanon = extractStarry(exprHappy, canonBox, canonTarget);
+const closedCanon = extractClosedEye(exprPout, {
+  x0: canonBox.x0 + 10, y0: 325, x1: canonBox.x1 - 10, y1: 405,
 });
+const starryL = canonIsL ? starryCanon : mirrorX(starryCanon, AXIS);
+const starryR = canonIsL ? mirrorX(starryCanon, AXIS) : starryCanon;
+const closedL = canonIsL ? closedCanon : mirrorX(closedCanon, AXIS);
+const closedR = canonIsL ? mirrorX(closedCanon, AXIS) : closedCanon;
 
-// ---------- face features ----------
-
-const eyeR = splitEye(master, eyeRBox);
-const eyeL = splitEye(master, eyeLBox);
-const starryR = extractStarry(exprHappy, eyeRBox, eyeRCenter);
-const starryL = extractStarry(exprHappy, eyeLBox, eyeLCenter);
-const closedR = extractClosedEye(exprPout, { x0: 250, y0: 330, x1: 400, y1: 400 });
-const closedL = extractClosedEye(exprPout, { x0: 455, y0: 330, x1: 595, y1: 400 });
-
-const browR = copyRegion(master, (x, y, r, g, b) => {
+const browRawR = copyRegion(master, (x, y, r, g, b) => {
   if (x < 255 || x > 395 || y < 288 || y > 330) return false;
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   return lum < 165 && b - r < 60 && !isHairBlue(r, g, b);
 });
-const browL = copyRegion(master, (x, y, r, g, b) => {
+const browRawL = copyRegion(master, (x, y, r, g, b) => {
   if (x < 460 || x > 585 || y < 288 || y > 330) return false;
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   return lum < 165 && b - r < 60 && !isHairBlue(r, g, b);
 });
+const browBbR = alphaBBox(browRawR);
+const browBbL = alphaBBox(browRawL);
+const browCR = [browBbR.x + browBbR.w / 2, browBbR.y + browBbR.h / 2];
+const browCL = [browBbL.x + browBbL.w / 2, browBbL.y + browBbL.h / 2];
+const browD = Math.round((Math.abs(browCR[0] - AXIS) + Math.abs(browCL[0] - AXIS)) / 2);
+const browY = Math.round((browCR[1] + browCL[1]) / 2);
+const browCanonIsL = browBbL.w >= browBbR.w;
+const browCanon = shiftPng(
+  browCanonIsL ? browRawL : browRawR,
+  Math.round((browCanonIsL ? AXIS + browD : AXIS - browD) - (browCanonIsL ? browCL[0] : browCR[0])),
+  Math.round(browY - (browCanonIsL ? browCL[1] : browCR[1]))
+);
+const browL = browCanonIsL ? browCanon : mirrorX(browCanon, AXIS);
+const browR = browCanonIsL ? mirrorX(browCanon, AXIS) : browCanon;
+const browPivotL = [AXIS + browD, browY];
+const browPivotR = [AXIS - browD, browY];
+console.log(`brows measured R=${browCR.map((v) => v.toFixed(1))} L=${browCL.map((v) => v.toFixed(1))} -> d=${browD} browY=${browY} canon=${browCanonIsL ? 'L' : 'R'}`);
 
-const nose = extractNose(master);
-const mouthClosed = (() => {
+const nose = (() => {
+  const raw = extractNose(master);
+  const bb = alphaBBox(raw);
+  const dx = Math.round(AXIS - (bb.x + bb.w / 2));
+  console.log(`nose recenter dx=${dx}`);
+  return shiftPng(raw, dx, 0);
+})();
+const mouthClosedRaw = (() => {
   const raw = copyRegion(master, (x, y, r, g, b) => {
     if (x < 396 || x > 470 || y < 403 || y > 436) return false;
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -1045,12 +1266,37 @@ const mouthClosed = (() => {
   }
   return dil;
 })();
-const openMouth = splitOpenMouth(exprHappy);
-const mouthPout = copyRegion(exprPout, (x, y, r, g, b) => {
-  if (x < 405 || x > 462 || y < 398 || y > 452) return false;
+// Fix round 2: the master's mouth sits ~23px right of the face axis. Recenter
+// every mouth part on AXIS (open-mouth parts move together by the cavity's
+// offset so teeth/tongue stay registered inside the cavity).
+const mouthClosedC = alphaCentroid(mouthClosedRaw, { x0: 380, y0: 390, x1: 490, y1: 450 });
+const mouthY = Math.round(mouthClosedC[1]);
+const mouthCenter = [AXIS, mouthY];
+const mouthClosed = shiftPng(mouthClosedRaw, Math.round(AXIS - mouthClosedC[0]), 0);
+console.log(`mouth closed centroid=${mouthClosedC.map((v) => v.toFixed(1))} -> mouthCenter=${mouthCenter}`);
+const openMouthRaw = splitOpenMouth(exprHappy);
+const cavityBb = alphaBBox(openMouthRaw.cavity);
+const omDx = Math.round(AXIS - (cavityBb.x + cavityBb.w / 2));
+const omDy = Math.round(mouthY + 5 - (cavityBb.y + cavityBb.h / 2));
+console.log(`open mouth recenter shift=(${omDx}, ${omDy}) cavity=${JSON.stringify(cavityBb)}`);
+const openMouth = {
+  cavity: shiftPng(openMouthRaw.cavity, omDx, omDy),
+  teeth: shiftPng(openMouthRaw.teeth, omDx, omDy),
+  tongue: shiftPng(openMouthRaw.tongue, omDx, omDy),
+  lipOpen: featherAlphaEdges(shiftPng(openMouthRaw.lipOpen, omDx, omDy)),
+};
+const mouthPoutRaw = copyRegion(exprPout, (x, y, r, g, b) => {
+  if (x < 390 || x > 480 || y < 390 || y > 460) return false;
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   return r - b > 15 && lum < 225 && g < 190;
 });
+const poutBb = alphaBBox(mouthPoutRaw);
+const mouthPout = featherAlphaEdges(shiftPng(
+  mouthPoutRaw,
+  Math.round(AXIS - (poutBb.x + poutBb.w / 2)),
+  Math.round(mouthY + 3 - (poutBb.y + poutBb.h / 2))
+));
+console.log(`pout recenter from bbox=${JSON.stringify(poutBb)}`);
 
 // ---------- write pack ----------
 
@@ -1059,51 +1305,55 @@ const reg = (o) => writer.registerPart(o);
 const noSanity = { includeInSanity: false };
 
 reg({ id: 'whale_tail', name: 'Whale Tail', nameZh: '鲸鱼尾巴', group: 'accessory', png: whaleTail, pivotPx: [640, 800], meshCols: 16, meshRows: 14 });
-reg({ id: 'back_hair', name: 'Back Hair', nameZh: '波浪背发', group: 'hair', png: backHair, pivotPx: [432, 300], meshCols: 16, meshRows: 14 });
+// Fix round 2: back_hair pivot dropped to headPivot height (was 150px above
+// it, which swung the back hair open on roll/yaw and exposed background gaps)
+reg({ id: 'back_hair', name: 'Back Hair', nameZh: '波浪背发', group: 'hair', png: backHair, pivotPx: [AXIS, headPivot[1]], meshCols: 18, meshRows: 16 });
 reg({ id: 'arm_R', name: 'Right Arm & Sleeve', nameZh: '右手臂与泡泡袖', group: 'body', png: armR, pivotPx: [325, 515], meshCols: 10, meshRows: 14 });
 reg({ id: 'arm_L', name: 'Left Arm & Sleeve', nameZh: '左手臂与泡泡袖', group: 'body', png: armL, pivotPx: [540, 515], meshCols: 10, meshRows: 14 });
 reg({ id: 'body_inner', name: 'Body, Neck & Legs', nameZh: '躯干、延伸颈与腿部', group: 'body', png: bodyInner, pivotPx: [432, 640], meshCols: 16, meshRows: 36 });
-reg({ id: 'neck_shadow', name: 'Neck Shadow', nameZh: '颈部动态阴影', group: 'body', png: neckShadow, pivotPx: [432, 466], meshCols: 6, meshRows: 4, clipBy: 'body_inner' });
+reg({ id: 'neck_shadow', name: 'Neck Shadow', nameZh: '颈部动态阴影', group: 'body', png: neckShadow, pivotPx: [AXIS, 476], meshCols: 10, meshRows: 5, clipBy: 'body_inner' });
 reg({ id: 'skirt_pleated', name: 'Pleated Skirt', nameZh: '女仆裙摆', group: 'body', png: skirtPleated, pivotPx: [432, 665], meshCols: 16, meshRows: 14 });
 reg({ id: 'waist_bow_back_R', name: 'Right Waist Frill', nameZh: '右腰侧围裙褶边', group: 'body', png: waistBowR, pivotPx: [300, 675], meshCols: 6, meshRows: 6 });
 reg({ id: 'waist_bow_back_L', name: 'Left Waist Frill', nameZh: '左腰侧围裙褶边', group: 'body', png: waistBowL, pivotPx: [565, 675], meshCols: 6, meshRows: 6 });
 reg({ id: 'apron_main', name: 'Apron', nameZh: '白色围裙', group: 'body', png: apronMain, pivotPx: [432, 665], meshCols: 14, meshRows: 14 });
 reg({ id: 'bodice_chest', name: 'Bodice & Chest Bow', nameZh: '上身与胸前蝴蝶结', group: 'body', png: bodiceChest, pivotPx: [432, 525], meshCols: 14, meshRows: 12 });
-reg({ id: 'face_base', name: 'Earless Face', nameZh: '无耳脸部底模', group: 'head', png: faceBase, pivotPx: [432, 378], meshCols: 14, meshRows: 14 });
-reg({ id: 'nose', name: 'Nose', nameZh: '鼻尖', group: 'face', png: nose, pivotPx: [432, 398], meshCols: 2, meshRows: 2 });
+reg({ id: 'face_base', name: 'Earless Face', nameZh: '无耳脸部底模', group: 'head', png: faceBase, pivotPx: [AXIS, 378], meshCols: 16, meshRows: 18 });
+reg({ id: 'nose', name: 'Nose', nameZh: '鼻尖', group: 'face', png: nose, pivotPx: [AXIS, 398], meshCols: 2, meshRows: 2 });
 
 function regEye(side, eye, starry, closed, center) {
   const c = center;
-  reg({ id: `eye_${side}_sclera`, name: `${side} Sclera`, nameZh: `${side === 'R' ? '右' : '左'}眼眼白（蒙版）`, group: 'face', png: eye.sclera, pivotPx: c, meshCols: 8, meshRows: 4 });
-  reg({ id: `eye_${side}_iris`, name: `${side} Iris`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜（鳞光）`, group: 'face', png: eye.iris, pivotPx: c, meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: [c[0], c[1] + 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + (side === 'R' ? 4 : -4), c[1] + 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - (side === 'R' ? 4 : -4), c[1] - 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_starry`, name: `${side} Starry`, nameZh: `${side === 'R' ? '右' : '左'}眼星芒`, group: 'face', png: starry, pivotPx: c, meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera`, ...noSanity });
-  reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: [c[0], c[1] + 10], meshCols: 6, meshRows: 2 });
-  reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: [c[0], c[1] - 8], meshCols: 10, meshRows: 4 });
-  reg({ id: `eye_${side}_crease`, name: `${side} Crease`, nameZh: `${side === 'R' ? '右' : '左'}眼双眼皮褶皱`, group: 'face', png: eye.crease, pivotPx: [c[0], c[1] - 14], meshCols: 6, meshRows: 2 });
-  reg({ id: `eye_${side}_closed`, name: `${side} Closed Eye`, nameZh: `${side === 'R' ? '右' : '左'}眼微笑闭眼`, group: 'face', png: closed, pivotPx: c, meshCols: 6, meshRows: 4, ...noSanity });
+  // Fix round 2: denser eye meshes (sclera 12x6, iris 10x10, lashes 12x5) so
+  // close-ups stop showing rectangular facet steps on 150px-wide chibi eyes
+  reg({ id: `eye_${side}_sclera`, name: `${side} Sclera`, nameZh: `${side === 'R' ? '右' : '左'}眼眼白（蒙版）`, group: 'face', png: eye.sclera, pivotPx: c, meshCols: 12, meshRows: 6 });
+  reg({ id: `eye_${side}_iris`, name: `${side} Iris`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜（鳞光）`, group: 'face', png: eye.iris, pivotPx: c, meshCols: 10, meshRows: 10, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: [c[0], c[1] + 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + (side === 'R' ? 4 : -4), c[1] + 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - (side === 'R' ? 4 : -4), c[1] - 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_starry`, name: `${side} Starry`, nameZh: `${side === 'R' ? '右' : '左'}眼星芒`, group: 'face', png: starry, pivotPx: c, meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera`, ...noSanity });
+  reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: [c[0], c[1] + 10], meshCols: 10, meshRows: 3 });
+  reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: [c[0], c[1] - 8], meshCols: 12, meshRows: 5 });
+  reg({ id: `eye_${side}_crease`, name: `${side} Crease`, nameZh: `${side === 'R' ? '右' : '左'}眼双眼皮褶皱`, group: 'face', png: eye.crease, pivotPx: [c[0], c[1] - 14], meshCols: 10, meshRows: 3 });
+  reg({ id: `eye_${side}_closed`, name: `${side} Closed Eye`, nameZh: `${side === 'R' ? '右' : '左'}眼微笑闭眼`, group: 'face', png: closed, pivotPx: c, meshCols: 10, meshRows: 5, ...noSanity });
 }
 regEye('R', eyeR, starryR, closedR, eyeRCenter);
 regEye('L', eyeL, starryL, closedL, eyeLCenter);
 
-reg({ id: 'brow_R', name: 'Right Brow', nameZh: '右眉毛', group: 'face', png: browR, pivotPx: [316, 306], meshCols: 6, meshRows: 2 });
-reg({ id: 'brow_L', name: 'Left Brow', nameZh: '左眉毛', group: 'face', png: browL, pivotPx: [512, 306], meshCols: 6, meshRows: 2 });
-reg({ id: 'mouth_cavity', name: 'Mouth Cavity', nameZh: '口腔内壁（蒙版）', group: 'face', png: openMouth.cavity, pivotPx: mouthCenter, meshCols: 6, meshRows: 6, ...noSanity });
-reg({ id: 'mouth_tongue', name: 'Tongue', nameZh: '舌头', group: 'face', png: openMouth.tongue, pivotPx: [432, 428], meshCols: 4, meshRows: 4, clipBy: 'mouth_cavity', ...noSanity });
-reg({ id: 'mouth_teeth', name: 'Teeth', nameZh: '上排牙齿', group: 'face', png: openMouth.teeth, pivotPx: [432, 410], meshCols: 4, meshRows: 2, clipBy: 'mouth_cavity', ...noSanity });
-reg({ id: 'mouth_lip_open', name: 'Open Lips', nameZh: '张口唇线', group: 'face', png: openMouth.lipOpen, pivotPx: mouthCenter, meshCols: 6, meshRows: 4, ...noSanity });
-reg({ id: 'mouth_pout', name: 'Pout', nameZh: '嘟嘴圆唇', group: 'face', png: mouthPout, pivotPx: [432, 422], meshCols: 6, meshRows: 4, ...noSanity });
+reg({ id: 'brow_R', name: 'Right Brow', nameZh: '右眉毛', group: 'face', png: browR, pivotPx: browPivotR, meshCols: 8, meshRows: 3 });
+reg({ id: 'brow_L', name: 'Left Brow', nameZh: '左眉毛', group: 'face', png: browL, pivotPx: browPivotL, meshCols: 8, meshRows: 3 });
+reg({ id: 'mouth_cavity', name: 'Mouth Cavity', nameZh: '口腔内壁（蒙版）', group: 'face', png: openMouth.cavity, pivotPx: [AXIS, mouthY + 5], meshCols: 8, meshRows: 8, ...noSanity });
+reg({ id: 'mouth_tongue', name: 'Tongue', nameZh: '舌头', group: 'face', png: openMouth.tongue, pivotPx: [AXIS, mouthY + 15], meshCols: 6, meshRows: 6, clipBy: 'mouth_cavity', ...noSanity });
+reg({ id: 'mouth_teeth', name: 'Teeth', nameZh: '上排牙齿', group: 'face', png: openMouth.teeth, pivotPx: [AXIS, mouthY - 3], meshCols: 6, meshRows: 3, clipBy: 'mouth_cavity', ...noSanity });
+reg({ id: 'mouth_lip_open', name: 'Open Lips', nameZh: '张口唇线', group: 'face', png: openMouth.lipOpen, pivotPx: [AXIS, mouthY + 5], meshCols: 8, meshRows: 6, ...noSanity });
+reg({ id: 'mouth_pout', name: 'Pout', nameZh: '嘟嘴圆唇', group: 'face', png: mouthPout, pivotPx: [AXIS, mouthY + 3], meshCols: 8, meshRows: 6, ...noSanity });
 reg({ id: 'mouth_closed', name: 'Closed Mouth', nameZh: '闭口微笑唇线', group: 'face', png: mouthClosed, pivotPx: mouthCenter, meshCols: 6, meshRows: 2 });
 
 reg({ id: 'head_fin_R', name: 'Right Whale Fin Ear', nameZh: '右鲸鱼鳍耳', group: 'accessory', png: headFinR, pivotPx: [300, 398], meshCols: 8, meshRows: 6 });
-reg({ id: 'head_fin_L', name: 'Left Whale Fin Ear', nameZh: '左鲸鱼鳍耳', group: 'accessory', png: headFinL, pivotPx: [565, 398], meshCols: 8, meshRows: 6 });
+reg({ id: 'head_fin_L', name: 'Left Whale Fin Ear', nameZh: '左鲸鱼鳍耳', group: 'accessory', png: headFinL, pivotPx: [2 * AXIS - 300, 398], meshCols: 8, meshRows: 6 });
 reg({ id: 'maid_headdress', name: 'Maid Headdress', nameZh: '女仆头饰', group: 'accessory', png: maidHeaddress, pivotPx: [432, 205], meshCols: 10, meshRows: 6 });
 reg({ id: 'ahoge', name: 'Ahoge', nameZh: '呆毛', group: 'hair', png: ahoge, pivotPx: [432, 140], meshCols: 6, meshRows: 8 });
-reg({ id: 'hair_side_R', name: 'Right Side Hair', nameZh: '右侧发', group: 'hair', png: hairSideR, pivotPx: [305, 365], meshCols: 10, meshRows: 14 });
-reg({ id: 'hair_side_L', name: 'Left Side Hair', nameZh: '左侧发', group: 'hair', png: hairSideL, pivotPx: [560, 365], meshCols: 10, meshRows: 14 });
-reg({ id: 'hair_bangs', name: 'Bangs', nameZh: '刘海与发冠', group: 'hair', png: hairBangs, pivotPx: [432, 235], meshCols: 14, meshRows: 10 });
+reg({ id: 'hair_side_R', name: 'Right Side Hair', nameZh: '右侧发', group: 'hair', png: hairSideR, pivotPx: [305, 365], meshCols: 12, meshRows: 20 });
+reg({ id: 'hair_side_L', name: 'Left Side Hair', nameZh: '左侧发', group: 'hair', png: hairSideL, pivotPx: [2 * AXIS - 305, 365], meshCols: 12, meshRows: 20 });
+reg({ id: 'hair_bangs', name: 'Bangs', nameZh: '刘海与发冠', group: 'hair', png: hairBangs, pivotPx: [AXIS, 235], meshCols: 16, meshRows: 12 });
 reg({ id: 'bow_head_L', name: 'Left Headdress Bow', nameZh: '左头饰蝴蝶结', group: 'accessory', png: bowHeadL, pivotPx: [582, 268], meshCols: 6, meshRows: 6 });
 reg({ id: 'bow_head_R', name: 'Right Headdress Bow', nameZh: '右头饰蝴蝶结', group: 'accessory', png: bowHeadR, pivotPx: [283, 268], meshCols: 6, meshRows: 6 });
 
@@ -1121,10 +1371,18 @@ reg({ id: 'bow_head_R', name: 'Right Headdress Bow', nameZh: '右头饰蝴蝶结
   writer.writeAvatar(av);
 }
 
+// Fix round 2: renderer deform amplitudes were tuned for a 172px-wide face
+// (upstream dafeiyu); emit a rig-derived scale so pixel displacements stay
+// proportional on Muse's 304px chibi face.
+const faceBbFinal = alphaBBox(faceBase);
+const deformScale = Math.round((faceBbFinal.w / 172) * 1000) / 1000;
+console.log(`deformScale=${deformScale} (face width ${faceBbFinal.w})`);
+
 const rig = writer.commit(
   {
     modelName: 'muse-whale-maid-nb3',
-    version: '1.0.0',
+    version: '1.1.0',
+    deformScale,
     headPivot,
     neckPivot,
     eyeLCenter,
@@ -1135,3 +1393,26 @@ const rig = writer.commit(
 );
 console.log(`Wrote ${rig.parts.length} parts to ${TARGET_DIR}`);
 console.log('Composite sanity:', path.join(SRC_DIR, 'composite-check.png'));
+
+// Numeric symmetry verification (fix round 2 acceptance check)
+{
+  const part = (id) => rig.parts.find((p) => p.id === id);
+  const cOf = (p) => [p.bounds.x + p.bounds.w / 2, p.bounds.y + p.bounds.h / 2];
+  const irisR = alphaCentroid(eyeR.iris, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  const irisL = alphaCentroid(eyeL.iris, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  const mouthC = alphaCentroid(mouthClosed, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
+  const checks = [
+    ['eye iris |dx| symmetry (px)', Math.abs(Math.abs(irisL[0] - AXIS) - Math.abs(irisR[0] - AXIS))],
+    ['eye iris y diff (px)', Math.abs(irisL[1] - irisR[1])],
+    ['eye iris midpoint off-axis (px)', Math.abs((irisL[0] + irisR[0]) / 2 - AXIS)],
+    ['mouth center off-axis (px)', Math.abs(mouthC[0] - AXIS)],
+    ['face_base center off-axis (px)', Math.abs(cOf(part('face_base'))[0] - AXIS)],
+    ['hair_side width diff (px)', Math.abs(part('hair_side_L').bounds.w - part('hair_side_R').bounds.w)],
+    ['hair_side height diff (px)', Math.abs(part('hair_side_L').bounds.h - part('hair_side_R').bounds.h)],
+    ['back_hair pivot y vs headPivot (px)', Math.abs(part('back_hair').pivot[1] - headPivot[1])],
+    ['neck_shadow width (px)', part('neck_shadow').bounds.w],
+    ['face_base bottom y', part('face_base').bounds.y + part('face_base').bounds.h],
+  ];
+  console.log('--- symmetry checks ---');
+  for (const [name, v] of checks) console.log(`${name}: ${v.toFixed(2)}`);
+}
