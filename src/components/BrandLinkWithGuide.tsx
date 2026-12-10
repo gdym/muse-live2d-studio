@@ -20,15 +20,21 @@ export function useOnlineCount(): number | null {
   const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
+    // crypto.randomUUID only exists in secure contexts; fall back to a
+    // Math.random id so the app still renders on plain-http embeds.
+    const newPresenceId = () =>
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `qa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     let id = '';
     try {
       id = window.sessionStorage.getItem(PRESENCE_ID_KEY) ?? '';
       if (!/^[a-zA-Z0-9-]{8,64}$/.test(id)) {
-        id = crypto.randomUUID();
+        id = newPresenceId();
         window.sessionStorage.setItem(PRESENCE_ID_KEY, id);
       }
     } catch {
-      id = crypto.randomUUID();
+      id = newPresenceId();
     }
 
     let cancelled = false;
