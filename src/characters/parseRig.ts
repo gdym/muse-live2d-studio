@@ -174,6 +174,19 @@ export function parseRigManifest(raw: unknown, packId: CharacterId): ParsedRigMa
 
   parts.sort((a, b) => a.zIndex - b.zIndex);
 
+  // Deform amplitude scale: pixel displacements in the renderer were tuned
+  // for a 172px-wide face. Prefer the rig's explicit deformScale; otherwise
+  // derive it from the face_base width so large chibi faces move
+  // proportionally instead of looking frozen.
+  const faceBasePart = parts.find((p) => p.id === 'face_base');
+  const rawDeformScale =
+    typeof raw.deformScale === 'number' && Number.isFinite(raw.deformScale) && raw.deformScale > 0
+      ? raw.deformScale
+      : faceBasePart
+        ? faceBasePart.bounds.w / 172
+        : 1;
+  const deformScale = Math.max(0.6, Math.min(2.6, rawDeformScale));
+
   const hashPayload = [
     packId,
     modelName,
@@ -197,6 +210,7 @@ export function parseRigManifest(raw: unknown, packId: CharacterId): ParsedRigMa
     eyeLCenter,
     eyeRCenter,
     mouthCenter,
+    deformScale,
     parts,
     capabilities: deriveRigCapabilities(parts),
   };
