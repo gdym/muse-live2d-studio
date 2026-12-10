@@ -252,10 +252,10 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = React.memo(
     <>
       {/* 1. Compact Apple HIG Mobile Top Bar */}
       <header
-        className="fixed left-2.5 right-2.5 z-30 h-12 px-2.5 rounded-[16px] hig-material flex items-center justify-between gap-1.5"
+        className="mobile-topbar fixed left-2.5 right-2.5 z-30 h-12 px-2.5 rounded-[16px] hig-material flex items-center justify-between gap-1.5"
         style={{ top: 'max(8px, env(safe-area-inset-top))' }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
           <BrandLinkWithGuide compact />
           <CharacterSwitcher
             activeCharacterId={activeCharacterId}
@@ -272,7 +272,7 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = React.memo(
           >
             <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#49C936' }} />
             <span ref={fpsSpanRef}>60</span>
-            {onlineLabel && <span>{onlineLabel}</span>}
+            {onlineLabel && <span className="topbar-online-label">{onlineLabel}</span>}
           </span>
         </div>
 
