@@ -29,3 +29,8 @@
 - Verified: diag2 set re-read shot by shot — neutral symmetric with centered mouth, yaw ±30° reads as turning (far-side compression + fin tuck), pitch −30° no longer melts (eyes stay 1.00), roll +30° keeps hair closed with no background hole, blink shows a single clean closed line, starry eyes wide with sparkles, close-ups free of tear streaks/chin seam (residual softness is the 864×1152 texture ceiling). Mouth lip/pout alpha edges feathered (no rectangular patch edge). Pushed to gdym/muse-live2d-studio; Workers Builds auto-deployed; live re-shoot (neutral/head-left/pitch-minus) confirms production matches.
 
 - Deploy retrigger: pushed at 2026-12-11 02:56 CST after Workers Builds had not picked up the fix-round-2 commits within ~18 minutes (live still served rig v1.0.0). Clean-clone build verification in progress.
+
+## 2026-12-11 03:23 CST — Workers Builds auto-deploy restored
+- Root cause of the stalled deploys: the Cloudflare Workers and Pages GitHub App installation used "Only select repositories" and gdym/muse-live2d-studio was not in the selected list (edgeever, katsuyou-note, vtuber-schedule were), so pushes triggered no builds.
+- Fix: added gdym/muse-live2d-studio to the app's selected repositories (now 4); CF Settings → Builds banner gone, repo connected, production branch main.
+- This commit is the auto-deploy test: a push to main should trigger a Workers Builds build without any manual retry.
