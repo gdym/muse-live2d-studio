@@ -267,21 +267,97 @@ function splitEye(src, box) {
   const lashesLower = createEmpty(W, H);
   const crease = createEmpty(W, H);
 
-  const colTop = new Int32Array(W).fill(9999);
-  const colBot = new Int32Array(W).fill(-1);
+  // Sclera bounded by the actual lash lines (almond eye opening), not an ellipse:
+  // per column, opening spans from just below the upper-lash edge to just above
+  // the lower-lash edge. This keeps white eye corners beside the iris and stops
+  // the sclera disc from spilling onto the cheek / past the eye corners.
+  const irisTop = new Int32Array(W).fill(9999);
+  const irisBot = new Int32Array(W).fill(-1);
+  const upBotRaw = new Int32Array(W).fill(-1); // lower edge of upper lash
+  const lowTopRaw = new Int32Array(W).fill(9999); // upper edge of lower lash
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
-      if (isInterior[y * W + x]) {
-        if (y < colTop[x]) colTop[x] = y;
-        if (y > colBot[x]) colBot[x] = y;
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a > 120 && isIrisBlue(r, g, b)) {
+        if (y < irisTop[x]) irisTop[x] = y;
+        if (y > irisBot[x]) irisBot[x] = y;
+      }
+      if (isLash[y * W + x]) {
+        if (y <= cy + 2 && y > upBotRaw[x]) upBotRaw[x] = y;
+        if (y > cy + ry * 0.35 && y < lowTopRaw[x]) lowTopRaw[x] = y;
       }
     }
   }
+  // lower lid must sit below the iris bottom in the same column
   for (let x = x0; x <= x1; x++) {
-    if (colBot[x] < colTop[x]) continue;
-    if (x < cx - rx - 16 || x > cx + rx + 16) continue; // keep sclera inside eye width
-    const topY = Math.max(y0, Math.max(colTop[x] - 2, Math.round(cy - ry * 1.02)));
-    const botY = Math.min(y1, Math.min(colBot[x] + 1, Math.round(cy + ry * 0.94)));
+    if (irisBot[x] >= 0 && lowTopRaw[x] < 9999) lowTopRaw[x] = Math.max(lowTopRaw[x], irisBot[x] + 1);
+  }
+  // median-filter bounds across 5 columns to kill stray detections
+  const medFilter = (arr, missing) => {
+    const out = new Int32Array(W).fill(missing);
+    for (let x = x0; x <= x1; x++) {
+      const vals = [];
+      for (let dx = -2; dx <= 2; dx++) {
+        const v = arr[x + dx];
+        if (v !== undefined && v !== missing) vals.push(v);
+      }
+      if (vals.length) {
+        vals.sort((p, q) => p - q);
+        out[x] = vals[Math.floor(vals.length / 2)];
+      }
+    }
+    return out;
+  };
+  const upBotF = medFilter(upBotRaw, -1);
+  const lowTopF = medFilter(lowTopRaw, 9999);
+  // column range: iris columns extended by at most 14px (white eye corners),
+  // trimmed to where a lash bound or iris exists
+  let irisMinX = W, irisMaxX = -1;
+  for (let x = x0; x <= x1; x++) if (irisBot[x] >= 0) { if (x < irisMinX) irisMinX = x; if (x > irisMaxX) irisMaxX = x; }
+  let xMin = Math.max(x0, irisMinX - 14);
+  let xMax = Math.min(x1, irisMaxX + 14);
+  const hasBound = (x) => irisBot[x] >= 0 || upBotF[x] >= 0 || lowTopF[x] < 9999;
+  while (xMin < xMax && !hasBound(xMin)) xMin++;
+  while (xMax > xMin && !hasBound(xMax)) xMax--;
+  // interpolate missing bounds between defined columns
+  const interp = (arr, missing, fallback) => {
+    const out = new Float32Array(W).fill(NaN);
+    let lastX = -1, lastV = 0;
+    for (let x = xMin; x <= xMax; x++) {
+      if (arr[x] !== missing) {
+        if (lastX >= 0 && x - lastX > 1) {
+          for (let gx = lastX + 1; gx < x; gx++) out[gx] = lastV + (arr[x] - lastV) * ((gx - lastX) / (x - lastX));
+        }
+        out[x] = arr[x]; lastX = x; lastV = arr[x];
+      }
+    }
+    for (let x = xMin; x <= xMax; x++) if (Number.isNaN(out[x])) out[x] = fallback(x);
+    return out;
+  };
+  const upBot = interp(upBotF, -1, (x) => (irisTop[x] < 9999 ? irisTop[x] - 3 : cy - ry));
+  const lowTop = interp(lowTopF, 9999, (x) => (irisBot[x] >= 0 ? irisBot[x] + 2 : cy + ry * 0.9));
+  const cornerMidY = (xIn) => {
+    const t = Math.round(upBot[xIn]) + 1;
+    const b = Math.round(lowTop[xIn]) - 1;
+    return (t + b) / 2;
+  };
+  const midL = cornerMidY(Math.min(xMax, xMin + 9));
+  const midR = cornerMidY(Math.max(xMin, xMax - 9));
+  for (let x = xMin; x <= xMax; x++) {
+    let topY = Math.max(y0, Math.round(upBot[x]) + 1);
+    let botY = Math.min(y1, Math.round(lowTop[x]) - 1);
+    if (irisBot[x] >= 0) botY = Math.min(botY, irisBot[x] + 3);
+    // almond corner pinch: blend the span toward the corner point over the
+    // outer 9 columns so the white corners end in points, not wedges
+    const endDist = Math.min(x - xMin, xMax - x);
+    if (endDist < 9) {
+      const cm = x - xMin <= xMax - x ? midL : midR;
+      const k = (endDist + 1) / 10;
+      topY = Math.round(cm - (cm - topY) * k);
+      botY = Math.round(cm + (botY - cm) * k);
+    }
+    if (botY < topY) continue;
     const span = Math.max(1, botY - topY);
     for (let y = topY; y <= botY; y++) {
       const t = (y - topY) / span;
@@ -290,7 +366,8 @@ function splitEye(src, box) {
       sclera.data[i] = Math.round(252 - shadow * 30);
       sclera.data[i + 1] = Math.round(253 - shadow * 22);
       sclera.data[i + 2] = 255;
-      sclera.data[i + 3] = y === topY ? 205 : y === botY ? 215 : 255;
+      const edgeDist = Math.min(y - topY, botY - y);
+      sclera.data[i + 3] = edgeDist === 0 ? 150 : edgeDist === 1 ? 220 : 255;
     }
   }
 
@@ -519,6 +596,106 @@ const isSkirtWhite = (r, g, b) => r > 238 && g > 232 && b > 228 && r - b < 16;
 const bodyInner = (() => {
   const base = copyRegion(sheet1, (x, y, r, g, b) =>
     y >= 438 && x >= 300 && x <= 565 && !(y > 798 && y < 905 && isSkirtWhite(r, g, b)));
+  // clip legs to the master's leg silhouette (dilated): sheet1's legs sit
+  // wider than the master's skirt covers, which left a stray pink leg and
+  // rectangular thigh patches outside/below the hem
+  let legMaskFull = null;
+  {
+    const legMask = new Uint8Array(W * H);
+    for (let y = 855; y <= 1015; y++) {
+      for (let x = 295; x <= 570; x++) {
+        if (master.data[(y * W + x) * 4 + 3] > 60) legMask[y * W + x] = 1;
+      }
+    }
+    const dilate = (mask, rad) => {
+      const out = new Uint8Array(W * H);
+      for (let y = 855; y <= 1015; y++) {
+        for (let x = 295; x <= 570; x++) {
+          if (!mask[y * W + x]) continue;
+          for (let dy = -rad; dy <= rad; dy++) {
+            for (let dx = -rad; dx <= rad; dx++) {
+              const nx = x + dx, ny = y + dy;
+              if (nx >= 0 && nx < W && ny >= 0 && ny < H) out[ny * W + nx] = 1;
+            }
+          }
+        }
+      }
+      return out;
+    };
+    const maskFull = dilate(legMask, 3);
+    legMaskFull = maskFull;
+    const maskSoft = dilate(legMask, 5);
+    for (let y = 855; y <= 1015; y++) {
+      for (let x = 295; x <= 570; x++) {
+        const p = y * W + x;
+        if (!maskSoft[p]) base.data[p * 4 + 3] = 0;
+        else if (!maskFull[p]) base.data[p * 4 + 3] = Math.round(base.data[p * 4 + 3] * 0.45);
+      }
+    }
+  }
+  // recolor the thigh band to stocking tone with luminance preserved, so
+  // sheet1's bare-skin thighs read as continuous shaded stockings under the
+  // skirt (pinkness-based blending was too weak: skin and stocking differ by
+  // only ~10 in r-b). Dark outline strokes keep most of their color.
+  {
+    const rs = [], gs = [], bs = [];
+    for (let y = 965; y <= 1045; y++) {
+      for (let x = 330; x <= 540; x++) {
+        const i = (y * W + x) * 4;
+        if (base.data[i + 3] > 120 && base.data[i] > 195 && base.data[i + 1] > 175) {
+          rs.push(base.data[i]); gs.push(base.data[i + 1]); bs.push(base.data[i + 2]);
+        }
+      }
+    }
+    const med = (a) => a.sort((p, q) => p - q)[Math.floor(a.length / 2)] || 240;
+    const stock = [med(rs), med(gs), med(bs)];
+    const stockLum = 0.299 * stock[0] + 0.587 * stock[1] + 0.114 * stock[2];
+    console.log('stocking tone', stock);
+    for (let y = 845; y <= 1030; y++) {
+      const vBlend = Math.min(1, Math.max(0, (y - 845) / 20)) * Math.min(1, Math.max(0, (1030 - y) / 25));
+      for (let x = 300; x <= 565; x++) {
+        const i = (y * W + x) * 4;
+        if (base.data[i + 3] === 0) continue;
+        const r = base.data[i], g = base.data[i + 1], b = base.data[i + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        // mostly flatten to stocking tone (sheet1's thigh shadow band is much
+        // darker than its stockings; preserving luminance kept a visible
+        // patch) with only a whisper of the original shading
+        const scale = 0.95 + 0.05 * Math.min(1.03, lum / stockLum);
+        const k = (lum < 110 ? 0.25 : 0.97) * vBlend;
+        base.data[i] = Math.round(r * (1 - k) + Math.min(255, stock[0] * scale) * k);
+        base.data[i + 1] = Math.round(g * (1 - k) + Math.min(255, stock[1] * scale) * k);
+        base.data[i + 2] = Math.round(b * (1 - k) + Math.min(255, stock[2] * scale) * k);
+      }
+    }
+  }
+  // fill leg gaps inside the master's silhouette: sheet1's legs are narrower
+  // than the master's in places, leaving holes beside the stockings
+  if (legMaskFull) {
+    // fill with the row's median stocking color (nearest-pixel copying
+    // propagated edge fringe row-by-row into stripes)
+    for (let y = 870; y <= 1015; y++) {
+      const rs = [], gs = [], bs = [];
+      for (let x = 300; x <= 565; x++) {
+        const i = (y * W + x) * 4;
+        if (base.data[i + 3] >= 200) {
+          const lum = 0.299 * base.data[i] + 0.587 * base.data[i + 1] + 0.114 * base.data[i + 2];
+          if (lum > 150) { rs.push(base.data[i]); gs.push(base.data[i + 1]); bs.push(base.data[i + 2]); }
+        }
+      }
+      if (!rs.length) continue;
+      const med = (a) => a.sort((p, q) => p - q)[Math.floor(a.length / 2)];
+      const fillC = [Math.round(med(rs) * 0.985), Math.round(med(gs) * 0.985), Math.round(med(bs) * 0.985)];
+      for (let x = 300; x <= 565; x++) {
+        const p = y * W + x;
+        if (!legMaskFull[p] || base.data[p * 4 + 3] >= 40) continue;
+        base.data[p * 4] = fillC[0];
+        base.data[p * 4 + 1] = fillC[1];
+        base.data[p * 4 + 2] = fillC[2];
+        base.data[p * 4 + 3] = 255;
+      }
+    }
+  }
   // soft under-skirt shadow on the thighs so the sheet1 hem line reads as shade, not a band
   for (let y = 852; y <= 928; y++) {
     const t = (y - 852) / 76;
@@ -534,12 +711,14 @@ const bodyInner = (() => {
   return base;
 })();
 
-// arms from master (navy sleeves + cuffs + hands); skirt/apron parts draw over overlaps
+// arms from master (navy sleeves + cuffs + hands); skirt/apron parts draw over overlaps.
+// y capped at 860: without the cap the skin test scoops up the master's bare
+// legs below the skirt hem, which then show as pink strips beside body_inner
 const isArmPx = (r, g, b, y) =>
   (isNavy(r, g, b) || isSkin(r, g, b) || (isWhite(r, g, b) && y > 630)) &&
   !(g > 135 && b > 175 && r < 190); // exclude light-blue hair tips
-const armR = copyRegion(master, (x, y, r, g, b) => x >= 115 && x <= 365 && y >= 465 && isArmPx(r, g, b, y));
-const armL = copyRegion(master, (x, y, r, g, b) => x >= 500 && x <= 750 && y >= 465 && isArmPx(r, g, b, y));
+const armR = copyRegion(master, (x, y, r, g, b) => x >= 115 && x <= 365 && y >= 465 && y <= 860 && isArmPx(r, g, b, y));
+const armL = copyRegion(master, (x, y, r, g, b) => x >= 500 && x <= 750 && y >= 465 && y <= 860 && isArmPx(r, g, b, y));
 
 const neckShadow = buildNeckShadow(bodyInner);
 
@@ -551,11 +730,30 @@ const apronMain = (() => {
   return keepLargestComponent(white);
 })();
 
-const skirtPleated = copyRegion(master, (x, y, r, g, b) => {
-  if (x < 165 || x > 705 || y < 615 || y > 905) return false;
-  if (apronMain.data[(y * W + x) * 4 + 3] > 0) return false;
-  return isNavy(r, g, b) || (y > 795 && isWhite(r, g, b));
-});
+const skirtPleated = (() => {
+  const base = copyRegion(master, (x, y, r, g, b) => {
+    if (x < 165 || x > 705 || y < 615 || y > 905) return false;
+    if (apronMain.data[(y * W + x) * 4 + 3] > 0) return false;
+    return isNavy(r, g, b) || (y > 795 && isWhite(r, g, b));
+  });
+  // neutralize the pinkish frill-shadow tint on the white hem so it sits
+  // naturally over stockings instead of reading as a skin patch
+  for (let y = 845; y <= 905; y++) {
+    for (let x = 165; x <= 705; x++) {
+      const i = (y * W + x) * 4;
+      if (base.data[i + 3] === 0) continue;
+      const r = base.data[i], g = base.data[i + 1], b = base.data[i + 2];
+      if (r - b > 14 && r > 200) {
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const s = lum / 248;
+        base.data[i] = Math.round(r * 0.35 + Math.min(255, 252 * s) * 0.65);
+        base.data[i + 1] = Math.round(g * 0.35 + Math.min(255, 246 * s) * 0.65);
+        base.data[i + 2] = Math.round(b * 0.35 + Math.min(255, 242 * s) * 0.65);
+      }
+    }
+  }
+  return base;
+})();
 
 const bodiceChest = copyRegion(master, (x, y, r, g, b) => {
   if (x < 285 || x > 580 || y < 448 || y > 655) return false;
@@ -621,7 +819,31 @@ const backHair = (() => {
   // sheet2's hair mass is narrower than the master's; fill side gaps with master side hair
   const fill = copyRegion(master, (x, y, r, g, b) =>
     isHairBlue(r, g, b) && y >= 140 && y <= 838 && (x < 255 || (x >= 615 && y >= 480)));
-  return mergeInto(base, fill);
+  mergeInto(base, fill);
+  // de-whiten: chroma-key fringe / pale pixels in the crown zone of sheet2
+  // would show through bangs gaps as white patches; recolor them to the
+  // nearest hair-blue below in the same column
+  for (let y = 60; y <= 330; y++) {
+    for (let x = 200; x <= 665; x++) {
+      const i = (y * W + x) * 4;
+      if (base.data[i + 3] < 40) continue;
+      const r = base.data[i], g = base.data[i + 1], b = base.data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum > 195 && sat < 55) {
+        let found = false;
+        for (let yy = y + 1; yy <= Math.min(420, y + 90); yy++) {
+          const j = (yy * W + x) * 4;
+          if (base.data[j + 3] >= 40 && isHairBlue(base.data[j], base.data[j + 1], base.data[j + 2])) {
+            base.data[i] = base.data[j]; base.data[i + 1] = base.data[j + 1]; base.data[i + 2] = base.data[j + 2];
+            found = true; break;
+          }
+        }
+        if (!found) { base.data[i] = 42; base.data[i + 1] = 82; base.data[i + 2] = 150; }
+      }
+    }
+  }
+  return base;
 })();
 
 // ---------- sheet3: front hair / fins / headdress / bows / ahoge ----------
@@ -643,8 +865,62 @@ const ahoge = (() => {
   return out;
 })();
 
-const maidHeaddress = copyRegion(sheet3, (x, y, r, g, b) =>
-  y <= 345 && x >= 205 && x <= 660 && isWhite(r, g, b) && ahoge.data[(y * W + x) * 4 + 3] === 0);
+// master's frill bottom edge per column: bottom of the contiguous white run
+// starting at the frill top (small shadow gaps allowed). A plain "lowest
+// white pixel" scan wrongly catches eye whites at y~315.
+function frillEdgesByColumn() {
+  const top = new Int32Array(W).fill(9999);
+  const bot = new Int32Array(W).fill(-1);
+  for (let x = 205; x <= 660; x++) {
+    let gap = 0;
+    for (let y = 55; y <= 285; y++) {
+      const i = (y * W + x) * 4;
+      const white = master.data[i + 3] > 120 && isWhite(master.data[i], master.data[i + 1], master.data[i + 2]);
+      if (white) {
+        if (y < top[x]) top[x] = y;
+        bot[x] = y;
+        gap = 0;
+      } else if (bot[x] >= 0) {
+        gap++;
+        if (gap > 9) break;
+      }
+    }
+  }
+  return { top, bot };
+}
+const frillEdges = frillEdgesByColumn();
+
+// headdress trimmed to the master's frill silhouette so sheet3 whites never
+// spill below the master's frill edge into the hair mass
+const maidHeaddress = (() => {
+  const base = copyRegion(sheet3, (x, y, r, g, b) =>
+    y <= 345 && x >= 205 && x <= 660 && isWhite(r, g, b) && ahoge.data[(y * W + x) * 4 + 3] === 0);
+  const masterFrillBot = frillEdges.bot;
+  for (let y = 0; y <= 345; y++) {
+    for (let x = 205; x <= 660; x++) {
+      if (masterFrillBot[x] >= 0 && y > masterFrillBot[x] + 4) base.data[(y * W + x) * 4 + 3] = 0;
+      if (frillEdges.top[x] >= 9999 || y < frillEdges.top[x] - 3) base.data[(y * W + x) * 4 + 3] = 0;
+    }
+  }
+  // fill frill interior holes (sheet3's shadowed frill pixels fail isWhite)
+  // with the master's own frill colors inside the master's frill span
+  const masterFrillTop = frillEdges.top;
+  for (let y = 60; y <= 345; y++) {
+    for (let x = 205; x <= 660; x++) {
+      if (masterFrillTop[x] >= 9999 || y < masterFrillTop[x] - 2 || y > masterFrillBot[x] + 2) continue;
+      const i = (y * W + x) * 4;
+      if (base.data[i + 3] >= 200) continue;
+      if (master.data[i + 3] <= 120) continue;
+      const r = master.data[i], g = master.data[i + 1], b = master.data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum > 145 && sat < 75 && b >= r - 12) {
+        base.data[i] = r; base.data[i + 1] = g; base.data[i + 2] = b; base.data[i + 3] = 255;
+      }
+    }
+  }
+  return base;
+})();
 
 const bowHeadR = copyRegion(sheet3, (x, y, r, g, b) =>
   x >= 225 && x <= 345 && y >= 195 && y <= 345 && isNavy(r, g, b));
@@ -663,10 +939,38 @@ const hairBangs = (() => {
     if (headFinR.data[(y * W + x) * 4 + 3] > 0 || headFinL.data[(y * W + x) * 4 + 3] > 0) return false;
     return x >= 285 && x <= 580 && y >= 95 && y <= 445;
   });
-  // fill the crown gap between headdress and bangs with the master's own crown hair
+  // fill the crown gap between headdress and bangs with the master's own crown
+  // hair; use a loose hair test so dark navy strands and blue-tinted highlights
+  // between sheet3's strands are covered too (strict isHairBlue left holes
+  // through which skin/white showed as crown patches)
+  const isHairish = (r, g, b) => {
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return b - r > 16 && b > 60 && lum < 205 && !isWhite(r, g, b);
+  };
+  const frillBot = frillEdges.bot;
   const crown = copyRegion(master, (x, y, r, g, b) =>
-    isHairBlue(r, g, b) && x >= 278 && x <= 588 && y >= 82 && y <= 315);
-  return mergeInto(base, crown);
+    isHairish(r, g, b) && x >= 252 && x <= 612 && y >= 80 && y <= 345 &&
+    (frillBot[x] < 0 || y > frillBot[x] - 6));
+  mergeInto(base, crown);
+  // de-fringe + gap fill from the master itself: any crown-band pixel that is
+  // transparent or semi-transparent chroma fringe takes the master's color
+  // where the master has hair there (not skin, not frill white), so the crown
+  // matches the master's solid hair mass with no interpolated banding
+  for (let y = 85; y <= 345; y++) {
+    for (let x = 252; x <= 612; x++) {
+      const i = (y * W + x) * 4;
+      if (base.data[i + 3] >= 200) continue;
+      if (master.data[i + 3] <= 120) continue;
+      if (frillBot[x] >= 0 && y <= frillBot[x] - 6) continue;
+      const r = master.data[i], g = master.data[i + 1], b = master.data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (isWhite(r, g, b) || isSkin(r, g, b)) continue;
+      if (b - r > 8 && lum < 218) {
+        base.data[i] = r; base.data[i + 1] = g; base.data[i + 2] = b; base.data[i + 3] = 255;
+      }
+    }
+  }
+  return base;
 })();
 
 const hairSideR = copyRegion(sheet3, (x, y, r, g, b) => {
@@ -705,11 +1009,42 @@ const browL = copyRegion(master, (x, y, r, g, b) => {
 });
 
 const nose = extractNose(master);
-const mouthClosed = copyRegion(master, (x, y, r, g, b) => {
-  if (x < 396 || x > 470 || y < 403 || y > 436) return false;
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  return r - b > 9 && lum < 208 && g < 185;
-});
+const mouthClosed = (() => {
+  const raw = copyRegion(master, (x, y, r, g, b) => {
+    if (x < 396 || x > 470 || y < 403 || y > 436) return false;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return r - b > 9 && lum < 208 && g < 185;
+  });
+  // strengthen: deepen toward lip rose and boost alpha so the closed smile
+  // reads at studio zoom, then dilate 1px at reduced alpha for line weight
+  const rose = [170, 76, 90];
+  const out = createEmpty(W, H);
+  for (let y = 400; y <= 440; y++) {
+    for (let x = 392; x <= 474; x++) {
+      const i = (y * W + x) * 4;
+      if (raw.data[i + 3] === 0) continue;
+      for (let k = 0; k < 3; k++) out.data[i + k] = Math.round(raw.data[i + k] * 0.45 + rose[k] * 0.55);
+      out.data[i + 3] = Math.min(255, Math.round(raw.data[i + 3] * 1.5 + 45));
+    }
+  }
+  const dil = createEmpty(W, H);
+  out.data.copy(dil.data);
+  for (let y = 400; y <= 440; y++) {
+    for (let x = 392; x <= 474; x++) {
+      const i = (y * W + x) * 4;
+      if (out.data[i + 3] === 0) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        const ni = (ny * W + nx) * 4;
+        if (dil.data[ni + 3] === 0) {
+          dil.data[ni] = out.data[i]; dil.data[ni + 1] = out.data[i + 1]; dil.data[ni + 2] = out.data[i + 2];
+          dil.data[ni + 3] = Math.round(out.data[i + 3] * 0.5);
+        }
+      }
+    }
+  }
+  return dil;
+})();
 const openMouth = splitOpenMouth(exprHappy);
 const mouthPout = copyRegion(exprPout, (x, y, r, g, b) => {
   if (x < 405 || x > 462 || y < 398 || y > 452) return false;
