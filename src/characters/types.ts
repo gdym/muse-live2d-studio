@@ -80,6 +80,8 @@ export interface ParsedRigManifest {
   readonly eyeLCenter: readonly [number, number];
   readonly eyeRCenter: readonly [number, number];
   readonly mouthCenter: readonly [number, number];
+  /** Rig-derived deform amplitude scale (face width / 172 reference); 1 = upstream tuning. */
+  readonly deformScale: number;
   readonly parts: Live2DPartMeta[];
   readonly capabilities: RigCapabilities;
 }
