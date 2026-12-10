@@ -1,0 +1,57 @@
+# Muse Live2D Studio
+
+A zero-SDK WebGL2 Live2D studio starring **Muse**, a blue-haired whale-maid
+character: gradient blue wavy hair, whale fin ears, a large whale tail, a
+frilled maid headdress with navy bows, and a navy maid dress with apron.
+
+The model is rigged from 50 pixel-aligned RGBA parts (decomposed from one
+character sheet with the Nano Banana 3 workflow) and animated by a custom
+WebGL2 engine with Bézier FFD deformation, stencil masking and Physics3-style
+pendulum physics. Face tracking runs 100% locally in the browser via
+MediaPipe (ARKit 52 blendshapes) — camera frames never leave the device.
+An Electron transparent desktop-pet mode is included.
+
+## Credit & licence
+
+This project is built on
+[Misakago/langcore-live2d-studio](https://github.com/Misakago/langcore-live2d-studio)
+(AGPL-3.0), including its `nb3-live2d-studio` Agent Skill workflow, WebGL2
+engine, rig tooling and studio UI. The Muse character pack
+(`src/characters/muse/`, `public/characters/muse/`) and its source sheets
+(`assets-src/muse/`) are original assets created for this fork; upstream
+character assets are not included. See `NOTICE.md` and `LICENSE`.
+
+## Run locally
+
+```bash
+npm install
+npm run dev        # Vite dev server
+npm run build      # type-check + production build into dist/
+npm run preview    # serve the production build
+npm run test:pet   # desktop-pet bridge unit tests
+```
+
+## Rebuild the Muse character pack
+
+The six chroma-green source sheets live in `assets-src/muse/`
+(`master_front.png`, `sheet1_clean_body.png`, `sheet2_back_hair_tail.png`,
+`sheet3_front_hair_fins.png`, `expr_happy_open.png`, `expr_pout_starry.png`).
+Regenerate the 50 parts + `rig.json` with:
+
+```bash
+node scripts/recipes/muse.recipe.mjs
+```
+
+This writes `public/characters/muse/` and a composite sanity image at
+`assets-src/muse/composite-check.png`.
+
+## Deploy (Cloudflare Workers Static Assets)
+
+```bash
+npm run build
+npm run deploy     # wrangler deploy --config config/wrangler.jsonc
+```
+
+Requires a Cloudflare account (`wrangler login`) or a Workers Builds Git
+connection. The Worker name is `muse-live2d-studio`; the presence-counter
+Durable Object and static-assets config live in `config/wrangler.jsonc`.
