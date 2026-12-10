@@ -1,0 +1,802 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { PNG } from 'pngjs';
+import {
+  assertSourcesExist,
+  chromaKeyGreen,
+  createAtomicPackWriter,
+  createEmpty,
+  loadRequiredPng,
+} from '../rigkit/index.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+const REQUIRED_SHEETS = [
+  'master_front.png',
+  'sheet1_clean_body.png',
+  'sheet2_back_hair_tail.png',
+  'sheet3_front_hair_fins.png',
+  'expr_happy_open.png',
+  'expr_pout_starry.png',
+];
+
+const SRC_DIR = process.env.MUSE_SRC_DIR || path.join(REPO_ROOT, 'assets-src', 'muse');
+const TARGET_DIR = path.join(REPO_ROOT, 'public', 'characters', 'muse');
+const W = 864;
+const H = 1152;
+const MID_X = 432;
+
+assertSourcesExist(SRC_DIR, REQUIRED_SHEETS);
+
+function loadKeyed(name) {
+  return chromaKeyGreen(loadRequiredPng(SRC_DIR, name, W, H));
+}
+
+// ---------- generic helpers ----------
+
+function shiftPng(src, dx, dy) {
+  if (dx === 0 && dy === 0) return src;
+  const out = createEmpty(W, H);
+  for (let y = 0; y < H; y++) {
+    const sy = y - dy;
+    if (sy < 0 || sy >= H) continue;
+    for (let x = 0; x < W; x++) {
+      const sx = x - dx;
+      if (sx < 0 || sx >= W) continue;
+      const si = (sy * W + sx) * 4;
+      const di = (y * W + x) * 4;
+      out.data[di] = src.data[si];
+      out.data[di + 1] = src.data[si + 1];
+      out.data[di + 2] = src.data[si + 2];
+      out.data[di + 3] = src.data[si + 3];
+    }
+  }
+  return out;
+}
+
+function centroidOf(png, pred, box) {
+  let sx = 0, sy = 0, n = 0;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = (y * W + x) * 4;
+      if (png.data[i + 3] > 120 && pred(png.data[i], png.data[i + 1], png.data[i + 2], x, y)) {
+        sx += x; sy += y; n++;
+      }
+    }
+  }
+  return n ? [sx / n, sy / n, n] : null;
+}
+
+/** Shift `sheet` so its masked centroid in `box` matches the master's. */
+function alignToMaster(sheet, master, pred, box, label) {
+  const a = centroidOf(sheet, pred, box);
+  const b = centroidOf(master, pred, box);
+  if (!a || !b) {
+    console.log(`align ${label}: skipped (centroid missing)`);
+    return sheet;
+  }
+  const dx = Math.round(b[0] - a[0]);
+  const dy = Math.round(b[1] - a[1]);
+  const cdx = Math.max(-24, Math.min(24, dx));
+  const cdy = Math.max(-24, Math.min(24, dy));
+  console.log(`align ${label}: shift (${cdx}, ${cdy}) raw (${dx}, ${dy})`);
+  return shiftPng(sheet, cdx, cdy);
+}
+
+function copyRegion(src, filterFn) {
+  const out = createEmpty(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a === 0) continue;
+      const res = filterFn(x, y, r, g, b, a);
+      if (res) {
+        if (Array.isArray(res)) {
+          out.data[i] = res[0]; out.data[i + 1] = res[1]; out.data[i + 2] = res[2]; out.data[i + 3] = res[3];
+        } else {
+          out.data[i] = r; out.data[i + 1] = g; out.data[i + 2] = b; out.data[i + 3] = a;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function mergeInto(dst, src) {
+  for (let i = 0; i < W * H * 4; i += 4) {
+    if (src.data[i + 3] > dst.data[i + 3]) {
+      dst.data[i] = src.data[i]; dst.data[i + 1] = src.data[i + 1];
+      dst.data[i + 2] = src.data[i + 2]; dst.data[i + 3] = src.data[i + 3];
+    }
+  }
+  return dst;
+}
+
+function bboxOf(png, pred, box) {
+  let minX = W, minY = H, maxX = -1, maxY = -1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = (y * W + x) * 4;
+      if (png.data[i + 3] > 40 && pred(png.data[i], png.data[i + 1], png.data[i + 2], x, y)) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return maxX < 0 ? null : { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+const isSkin = (r, g, b) => r > 200 && g > 158 && b > 128 && r >= g - 6;
+const isWhite = (r, g, b) => r > 205 && g > 205 && b > 200 && Math.max(r, g, b) - Math.min(r, g, b) < 42;
+const isNavy = (r, g, b) => b > r + 8 && r < 95 && g < 125 && b < 185;
+const isHairBlue = (r, g, b) => b > 95 && b - r > 28 && g > 55;
+const isIrisBlue = (r, g, b) => b > 110 && b - r > 38 && g > 70;
+
+// ---------- load + align sheets ----------
+
+const master = loadKeyed('master_front.png');
+let sheet1 = loadKeyed('sheet1_clean_body.png');
+let sheet2 = loadKeyed('sheet2_back_hair_tail.png');
+let sheet3 = loadKeyed('sheet3_front_hair_fins.png');
+let exprHappy = loadKeyed('expr_happy_open.png');
+let exprPout = loadKeyed('expr_pout_starry.png');
+
+const FACE_BOX = { x0: 230, y0: 240, x1: 640, y1: 470 };
+
+// sheet1: align head silhouette (row-width profile) to the master's face
+{
+  const headBottomY = (png) => {
+    // first y (scanning down from 300) where the alpha row width collapses to neck width
+    for (let y = 300; y < 560; y++) {
+      let minX = W, maxX = -1;
+      for (let x = 200; x < 670; x++) {
+        if (png.data[(y * W + x) * 4 + 3] > 120) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if (maxX - minX < 130) return y;
+    }
+    return 460;
+  };
+  const warmSkin = (r, g, b) => r > 195 && g > 150 && b > 120 && r - b > 16;
+  const masterChin = (() => {
+    let best = 452;
+    for (let y = 380; y < 500; y++) {
+      for (let x = 405; x <= 460; x++) {
+        const i = (y * W + x) * 4;
+        if (master.data[i + 3] > 120 && warmSkin(master.data[i], master.data[i + 1], master.data[i + 2])) best = y;
+      }
+    }
+    return best;
+  })();
+  const headCenterX = (png) => {
+    const bb = bboxOf(png, () => true, { x0: 200, y0: 120, x1: 670, y1: 480 });
+    return bb ? bb.x + bb.w / 2 : 432;
+  };
+  const dy = Math.max(-40, Math.min(40, masterChin - headBottomY(sheet1)));
+  const dx = Math.max(-24, Math.min(24, Math.round(432 - headCenterX(sheet1))));
+  console.log(`align sheet1 head: shift (${dx}, ${dy}) masterChin=${masterChin} sheet1HeadBottom=${headBottomY(sheet1)}`);
+  sheet1 = shiftPng(sheet1, dx, dy);
+}
+sheet3 = alignToMaster(sheet3, master, isHairBlue, { x0: 250, y0: 120, x1: 620, y1: 430 }, 'sheet3 bangs');
+exprHappy = alignToMaster(exprHappy, master, isSkin, FACE_BOX, 'exprHappy face');
+exprPout = alignToMaster(exprPout, master, isSkin, FACE_BOX, 'exprPout face');
+// sheet2: align by hair bbox top-left in the left hair region
+{
+  const box = { x0: 40, y0: 60, x1: 440, y1: 760 };
+  const a = bboxOf(sheet2, isHairBlue, box);
+  const b = bboxOf(master, isHairBlue, box);
+  if (a && b) {
+    const dx = Math.max(-60, Math.min(60, b.x - a.x));
+    const dy = Math.max(-60, Math.min(60, b.y - a.y));
+    console.log(`align sheet2 bbox: shift (${dx}, ${dy})`);
+    sheet2 = shiftPng(sheet2, dx, dy);
+  }
+}
+
+// ---------- face landmarks (measured on master) ----------
+
+const eyeRBox = { x0: 248, y0: 312, x1: 402, y1: 408 };
+const eyeLBox = { x0: 452, y0: 312, x1: 598, y1: 408 };
+const eyeRCenter = [316, 363];
+const eyeLCenter = [512, 363];
+const mouthCenter = [432, 418];
+const headPivot = [432, 450];
+const neckPivot = [432, 478];
+
+// ---------- eye split (adapted from process_rig splitCommercialEye) ----------
+
+function splitEye(src, box) {
+  const { x0, y0, x1, y1 } = box;
+  let sumX = 0, sumY = 0, count = 0;
+  let iMinX = W, iMaxX = 0, iMinY = H, iMaxY = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a > 120 && isIrisBlue(r, g, b)) {
+        sumX += x; sumY += y; count++;
+        if (x < iMinX) iMinX = x;
+        if (x > iMaxX) iMaxX = x;
+        if (y < iMinY) iMinY = y;
+        if (y > iMaxY) iMaxY = y;
+      }
+    }
+  }
+  const cx = count ? sumX / count : (x0 + x1) / 2;
+  const cy = count ? sumY / count : (y0 + y1) / 2;
+  const rx = Math.max(20, (iMaxX - iMinX) * 0.54);
+  const ry = Math.max(18, (iMaxY - iMinY) * 0.56);
+
+  const isLash = new Uint8Array(W * H);
+  const isCrease = new Uint8Array(W * H);
+  const isInterior = new Uint8Array(W * H);
+
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a < 15) continue;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const dIris = Math.hypot((x - cx) / rx, (y - cy) / ry);
+      const blueChroma = b - r;
+      const warmCrease = y <= cy - ry * 0.95 && lum > 70 && lum < 215 && r >= b - 10 && !isHairBlue(r, g, b);
+      const darkLash =
+        (lum < 82 && blueChroma < 45) ||
+        (y < cy - ry * 0.72 && lum < 165 && blueChroma < 30) ||
+        (dIris > 1.08 && lum < 175 && blueChroma < 28) ||
+        (y > cy + ry * 0.92 && lum < 175 && blueChroma < 35);
+      if (warmCrease) isCrease[y * W + x] = 1;
+      else if (darkLash) isLash[y * W + x] = 1;
+      else if (dIris < 1.18) isInterior[y * W + x] = 1;
+    }
+  }
+
+  const sclera = createEmpty(W, H);
+  const iris = createEmpty(W, H);
+  const glow = createEmpty(W, H);
+  const hlMain = createEmpty(W, H);
+  const hlSub = createEmpty(W, H);
+  const lashesUpper = createEmpty(W, H);
+  const lashesLower = createEmpty(W, H);
+  const crease = createEmpty(W, H);
+
+  const colTop = new Int32Array(W).fill(9999);
+  const colBot = new Int32Array(W).fill(-1);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (isInterior[y * W + x]) {
+        if (y < colTop[x]) colTop[x] = y;
+        if (y > colBot[x]) colBot[x] = y;
+      }
+    }
+  }
+  for (let x = x0; x <= x1; x++) {
+    if (colBot[x] < colTop[x]) continue;
+    if (x < cx - rx - 16 || x > cx + rx + 16) continue; // keep sclera inside eye width
+    const topY = Math.max(y0, Math.max(colTop[x] - 2, Math.round(cy - ry * 1.02)));
+    const botY = Math.min(y1, Math.min(colBot[x] + 1, Math.round(cy + ry * 0.94)));
+    const span = Math.max(1, botY - topY);
+    for (let y = topY; y <= botY; y++) {
+      const t = (y - topY) / span;
+      const shadow = Math.max(0, 1 - t / 0.4);
+      const i = (y * W + x) * 4;
+      sclera.data[i] = Math.round(252 - shadow * 30);
+      sclera.data[i + 1] = Math.round(253 - shadow * 22);
+      sclera.data[i + 2] = 255;
+      sclera.data[i + 3] = y === topY ? 205 : y === botY ? 215 : 255;
+    }
+  }
+
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a < 10) continue;
+      if (isCrease[y * W + x]) {
+        crease.data[i] = r; crease.data[i + 1] = g; crease.data[i + 2] = b; crease.data[i + 3] = a;
+        continue;
+      }
+      if (isLash[y * W + x]) {
+        const dst = y >= cy + ry * 0.68 ? lashesLower : lashesUpper;
+        dst.data[i] = r; dst.data[i + 1] = g; dst.data[i + 2] = b; dst.data[i + 3] = a;
+        continue;
+      }
+      const d = Math.hypot((x - cx) / (rx * 1.06), (y - cy) / (ry * 1.06));
+      if (d > 1.05) continue;
+      const edgeFade = d < 0.92 ? 1 : Math.max(0, (1.05 - d) / 0.13);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      const isMainHl = d < 0.88 && lum > 218 && sat < 70 && y < cy + ry * 0.5;
+      const isSubHl = d < 0.88 && y >= cy + ry * 0.18 && b > 205 && g > 165 && r > 105;
+      const isGlow = d < 0.95 && y >= cy + ry * 0.35 && b > 175 && g > 140 && !isMainHl && !isSubHl;
+      if (isMainHl) {
+        hlMain.data[i] = r; hlMain.data[i + 1] = g; hlMain.data[i + 2] = b; hlMain.data[i + 3] = Math.round(a * edgeFade);
+        const tY = Math.max(0, Math.min(1, (y - (cy - ry)) / (2 * ry)));
+        iris.data[i] = Math.round(28 + tY * 55);
+        iris.data[i + 1] = Math.round(80 + tY * 95);
+        iris.data[i + 2] = Math.round(180 + tY * 60);
+        iris.data[i + 3] = Math.round(a * edgeFade);
+      } else if (isSubHl) {
+        hlSub.data[i] = r; hlSub.data[i + 1] = g; hlSub.data[i + 2] = b; hlSub.data[i + 3] = Math.round(a * 0.85 * edgeFade);
+        iris.data[i] = Math.round(r * 0.6 + 60 * 0.4);
+        iris.data[i + 1] = Math.round(g * 0.7 + 140 * 0.3);
+        iris.data[i + 2] = Math.round(b * 0.92 + 240 * 0.08);
+        iris.data[i + 3] = Math.round(a * edgeFade);
+      } else if (isGlow) {
+        glow.data[i] = r; glow.data[i + 1] = g; glow.data[i + 2] = b; glow.data[i + 3] = Math.round(a * 0.8 * edgeFade);
+        iris.data[i] = Math.round(r * 0.75 + 40 * 0.25);
+        iris.data[i + 1] = Math.round(g * 0.8 + 120 * 0.2);
+        iris.data[i + 2] = Math.round(b * 0.95 + 230 * 0.05);
+        iris.data[i + 3] = Math.round(a * edgeFade);
+      } else {
+        iris.data[i] = r; iris.data[i + 1] = g; iris.data[i + 2] = b; iris.data[i + 3] = Math.round(a * edgeFade);
+      }
+    }
+  }
+  return { sclera, iris, glow, hlMain, hlSub, lashesUpper, lashesLower, crease, center: [cx, cy] };
+}
+
+function extractStarry(src, box, center) {
+  const out = createEmpty(W, H);
+  const [cx, cy] = center;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a < 20) continue;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const d = Math.hypot(x - cx, y - cy);
+      // star sparkles: near-white or pale cyan bright pixels inside iris area
+      if (d < 52 && lum > 205 && b > 190 && r > 150) {
+        out.data[i] = r; out.data[i + 1] = g; out.data[i + 2] = b; out.data[i + 3] = a;
+      }
+    }
+  }
+  return out;
+}
+
+function extractClosedEye(src, box) {
+  return copyRegion(src, (x, y, r, g, b, a) => {
+    if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) return false;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum < 150 && b - r < 55 && !isHairBlue(r, g, b);
+  });
+}
+
+// ---------- mouth splits ----------
+
+function splitOpenMouth(src) {
+  const cavity = createEmpty(W, H);
+  const teeth = createEmpty(W, H);
+  const tongue = createEmpty(W, H);
+  const lipOpen = createEmpty(W, H);
+  const box = bboxOf(src, (r, g, b) => r > 70 && r - b > 22 && g < 165, { x0: 385, y0: 390, x1: 480, y1: 465 })
+    || { x: 398, y: 398, w: 68, h: 52 };
+  console.log('open mouth box', box);
+  for (let y = box.y; y < box.y + box.h; y++) {
+    for (let x = box.x; x < box.x + box.w; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], a = src.data[i + 3];
+      if (a < 18) continue;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const relY = (y - box.y) / box.h;
+      const isOutline = lum < 115 || (relY < 0.16 && lum < 150);
+      const isTeeth = lum > 200 && r - b < 40 && relY < 0.42;
+      const isTongue = !isOutline && !isTeeth && r > 165 && g > 85 && relY > 0.45;
+      const isInterior = r - b > 18 && lum < 215;
+      if (!isInterior && !isOutline) continue;
+      if (isOutline) {
+        lipOpen.data[i] = r; lipOpen.data[i + 1] = g; lipOpen.data[i + 2] = b; lipOpen.data[i + 3] = a;
+        cavity.data[i] = 138; cavity.data[i + 1] = 54; cavity.data[i + 2] = 68; cavity.data[i + 3] = Math.round(a * 0.92);
+      } else {
+        cavity.data[i] = 150; cavity.data[i + 1] = 58; cavity.data[i + 2] = 74; cavity.data[i + 3] = a;
+        if (isTeeth) {
+          teeth.data[i] = Math.min(255, r + 6); teeth.data[i + 1] = Math.min(255, g + 6); teeth.data[i + 2] = Math.min(255, b + 8); teeth.data[i + 3] = a;
+        } else if (isTongue) {
+          tongue.data[i] = r; tongue.data[i + 1] = g; tongue.data[i + 2] = b; tongue.data[i + 3] = a;
+        } else {
+          cavity.data[i] = r; cavity.data[i + 1] = g; cavity.data[i + 2] = b; cavity.data[i + 3] = a;
+        }
+      }
+    }
+  }
+  return { cavity, teeth, tongue, lipOpen };
+}
+
+function extractNose(src) {
+  const nose = createEmpty(W, H);
+  let sr = 0, sg = 0, sb = 0, sc = 0;
+  for (let y = 388; y <= 400; y++) {
+    for (const x of [414, 415, 416, 448, 449, 450]) {
+      const i = (y * W + x) * 4;
+      sr += src.data[i]; sg += src.data[i + 1]; sb += src.data[i + 2]; sc++;
+    }
+  }
+  const skinR = sr / sc, skinG = sg / sc, skinB = sb / sc;
+  for (let y = 388; y <= 408; y++) {
+    for (let x = 424; x <= 441; x++) {
+      const i = (y * W + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2];
+      const diff = Math.abs(r - skinR) + Math.abs(g - skinG) + Math.abs(b - skinB);
+      if (diff > 16) {
+        nose.data[i] = r; nose.data[i + 1] = g; nose.data[i + 2] = b;
+        nose.data[i + 3] = Math.min(255, Math.round((diff - 12) * 5));
+      }
+    }
+  }
+  return nose;
+}
+
+function buildNeckShadow(bodyInner) {
+  const out = createEmpty(W, H);
+  const ncx = 432, ncy = 466, nrx = 34, nry = 20;
+  for (let y = ncy - 26; y <= ncy + 28; y++) {
+    for (let x = ncx - 40; x <= ncx + 40; x++) {
+      const i = (y * W + x) * 4;
+      if (bodyInner.data[i + 3] < 120) continue;
+      const d = Math.hypot((x - ncx) / nrx, (y - ncy) / nry);
+      if (d < 1.0) {
+        const falloff = Math.pow(1 - d, 1.55);
+        out.data[i] = 118; out.data[i + 1] = 84; out.data[i + 2] = 120;
+        out.data[i + 3] = Math.round(falloff * 120);
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- body / dress extraction ----------
+
+// face_base: clean skin head from sheet1 (largest skin mass in head box, holes filled by dilation)
+const faceBase = (() => {
+  const raw = copyRegion(sheet1, (x, y, r, g, b) =>
+    x >= 215 && x <= 650 && y >= 150 && y <= 478 && (isSkin(r, g, b) || (r > 235 && g > 200 && b > 175)));
+  // fill interior holes: any pixel surrounded by face pixels becomes skin-colored
+  const out = createEmpty(W, H);
+  raw.data.copy(out.data);
+  for (let y = 160; y <= 470; y++) {
+    for (let x = 225; x <= 640; x++) {
+      const i = (y * W + x) * 4;
+      if (out.data[i + 3] > 0) continue;
+      let n = 0;
+      for (let dy = -6; dy <= 6; dy += 3) {
+        for (let dx = -6; dx <= 6; dx += 3) {
+          if (raw.data[((y + dy) * W + (x + dx)) * 4 + 3] > 0) n++;
+        }
+      }
+      if (n >= 14) {
+        out.data[i] = 255; out.data[i + 1] = 231; out.data[i + 2] = 214; out.data[i + 3] = 255;
+      }
+    }
+  }
+  // warm the mannequin skin toward the master's cheek tone (median of cheek skin pixels)
+  const medianSkin = (png, boxes) => {
+    const rs = [], gs = [], bs = [];
+    for (const box of boxes) {
+      for (let y = box.y0; y <= box.y1; y++) {
+        for (let x = box.x0; x <= box.x1; x++) {
+          const i = (y * W + x) * 4;
+          const r = png.data[i], g = png.data[i + 1], b = png.data[i + 2];
+          if (png.data[i + 3] > 120 && r > 195 && g > 150 && b > 118 && r - b > 14) {
+            rs.push(r); gs.push(g); bs.push(b);
+          }
+        }
+      }
+    }
+    const med = (a) => a.sort((p, q) => p - q)[Math.floor(a.length / 2)] || 240;
+    return [med(rs), med(gs), med(bs)];
+  };
+  const target = medianSkin(master, [
+    { x0: 300, y0: 296, x1: 360, y1: 330 },
+    { x0: 505, y0: 296, x1: 565, y1: 330 },
+    { x0: 395, y0: 428, x1: 470, y1: 448 },
+  ]);
+  const source = medianSkin(sheet1, [{ x0: 330, y0: 260, x1: 535, y1: 400 }]);
+  const gain = target.map((t, k) => {
+    const full = t / Math.max(1, source[k]);
+    return Math.max(0.9, Math.min(1.06, 1 + (full - 1) * 0.55)); // partial blend, avoid sunburn pink
+  });
+  console.log('skin tint target', target, 'source', source, 'gain', gain.map((g) => g.toFixed(3)));
+  for (let i = 0; i < W * H * 4; i += 4) {
+    if (out.data[i + 3] === 0) continue;
+    out.data[i] = Math.min(255, Math.round(out.data[i] * gain[0]));
+    out.data[i + 1] = Math.min(255, Math.round(out.data[i + 1] * gain[1]));
+    out.data[i + 2] = Math.min(255, Math.round(out.data[i + 2] * gain[2]));
+  }
+  return out;
+})();
+
+// body_inner: sheet1 from neck down (torso underlayer + legs + shoes), excluding arm columns;
+// cut the white mannequin skirt band (y 800..980) so it never peeks below the navy skirt hem
+const isSkirtWhite = (r, g, b) => r > 238 && g > 232 && b > 228 && r - b < 16;
+const bodyInner = (() => {
+  const base = copyRegion(sheet1, (x, y, r, g, b) =>
+    y >= 438 && x >= 300 && x <= 565 && !(y > 798 && y < 905 && isSkirtWhite(r, g, b)));
+  // soft under-skirt shadow on the thighs so the sheet1 hem line reads as shade, not a band
+  for (let y = 852; y <= 928; y++) {
+    const t = (y - 852) / 76;
+    const f = 0.8 + 0.2 * t;
+    for (let x = 300; x <= 565; x++) {
+      const i = (y * W + x) * 4;
+      if (base.data[i + 3] === 0) continue;
+      base.data[i] = Math.round(base.data[i] * f);
+      base.data[i + 1] = Math.round(base.data[i + 1] * f);
+      base.data[i + 2] = Math.round(base.data[i + 2] * f);
+    }
+  }
+  return base;
+})();
+
+// arms from master (navy sleeves + cuffs + hands); skirt/apron parts draw over overlaps
+const isArmPx = (r, g, b, y) =>
+  (isNavy(r, g, b) || isSkin(r, g, b) || (isWhite(r, g, b) && y > 630)) &&
+  !(g > 135 && b > 175 && r < 190); // exclude light-blue hair tips
+const armR = copyRegion(master, (x, y, r, g, b) => x >= 115 && x <= 365 && y >= 465 && isArmPx(r, g, b, y));
+const armL = copyRegion(master, (x, y, r, g, b) => x >= 500 && x <= 750 && y >= 465 && isArmPx(r, g, b, y));
+
+const neckShadow = buildNeckShadow(bodyInner);
+
+// dress parts from master
+const apronMain = (() => {
+  const white = copyRegion(master, (x, y, r, g, b) =>
+    x >= 235 && x <= 630 && y >= 585 && y <= 835 && isWhite(r, g, b));
+  // keep largest connected component (the apron), drop stray whites (cuffs/collar)
+  return keepLargestComponent(white);
+})();
+
+const skirtPleated = copyRegion(master, (x, y, r, g, b) => {
+  if (x < 165 || x > 705 || y < 615 || y > 905) return false;
+  if (apronMain.data[(y * W + x) * 4 + 3] > 0) return false;
+  return isNavy(r, g, b) || (y > 795 && isWhite(r, g, b));
+});
+
+const bodiceChest = copyRegion(master, (x, y, r, g, b) => {
+  if (x < 285 || x > 580 || y < 448 || y > 655) return false;
+  if (apronMain.data[(y * W + x) * 4 + 3] > 0) return false;
+  if (isSkin(r, g, b) && y < 500) return false; // neck skin belongs to body_inner
+  return true;
+});
+
+const waistBowR = copyRegion(master, (x, y, r, g, b) =>
+  x >= 225 && x <= 345 && y >= 590 && y <= 745 &&
+  apronMain.data[(y * W + x) * 4 + 3] === 0 && skirtPleated.data[(y * W + x) * 4 + 3] === 0 &&
+  (isWhite(r, g, b) || isNavy(r, g, b)));
+const waistBowL = copyRegion(master, (x, y, r, g, b) =>
+  x >= 520 && x <= 640 && y >= 590 && y <= 745 &&
+  apronMain.data[(y * W + x) * 4 + 3] === 0 && skirtPleated.data[(y * W + x) * 4 + 3] === 0 &&
+  (isWhite(r, g, b) || isNavy(r, g, b)));
+
+function keepLargestComponent(png) {
+  const label = new Int32Array(W * H).fill(-1);
+  let best = -1, bestSize = 0, cur = 0;
+  const stack = [];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (png.data[p * 4 + 3] <= 10 || label[p] >= 0) continue;
+      let size = 0;
+      stack.length = 0;
+      stack.push(p);
+      label[p] = cur;
+      while (stack.length) {
+        const q = stack.pop();
+        size++;
+        const qx = q % W, qy = (q / W) | 0;
+        const nb = [qx > 0 ? q - 1 : -1, qx < W - 1 ? q + 1 : -1, qy > 0 ? q - W : -1, qy < H - 1 ? q + W : -1];
+        for (const nIdx of nb) {
+          if (nIdx >= 0 && label[nIdx] < 0 && png.data[nIdx * 4 + 3] > 10) {
+            label[nIdx] = cur;
+            stack.push(nIdx);
+          }
+        }
+      }
+      if (size > bestSize) { bestSize = size; best = cur; }
+      cur++;
+    }
+  }
+  const out = createEmpty(W, H);
+  for (let p = 0; p < W * H; p++) {
+    if (label[p] === best) {
+      out.data[p * 4] = png.data[p * 4];
+      out.data[p * 4 + 1] = png.data[p * 4 + 1];
+      out.data[p * 4 + 2] = png.data[p * 4 + 2];
+      out.data[p * 4 + 3] = png.data[p * 4 + 3];
+    }
+  }
+  return out;
+}
+
+// ---------- sheet2: back hair + whale tail ----------
+
+const whaleTail = copyRegion(sheet2, (x, y) => x >= 585 && y <= 905);
+const backHair = (() => {
+  const base = copyRegion(sheet2, (x, y) => !(x >= 585 && y <= 905));
+  // sheet2's hair mass is narrower than the master's; fill side gaps with master side hair
+  const fill = copyRegion(master, (x, y, r, g, b) =>
+    isHairBlue(r, g, b) && y >= 140 && y <= 838 && (x < 255 || (x >= 615 && y >= 480)));
+  return mergeInto(base, fill);
+})();
+
+// ---------- sheet3: front hair / fins / headdress / bows / ahoge ----------
+
+const ahoge = (() => {
+  const out = createEmpty(W, H);
+  for (let y = 20; y <= 165; y++) {
+    for (let x = 315; x <= 505; x++) {
+      const i = (y * W + x) * 4;
+      const a = sheet3.data[i + 3];
+      if (a === 0) continue;
+      if (y <= 148 || (y <= 162 && x <= 400)) {
+        const fade = y > 138 ? Math.max(0, 1 - (y - 138) / 16) : 1;
+        out.data[i] = sheet3.data[i]; out.data[i + 1] = sheet3.data[i + 1];
+        out.data[i + 2] = sheet3.data[i + 2]; out.data[i + 3] = Math.round(a * fade);
+      }
+    }
+  }
+  return out;
+})();
+
+const maidHeaddress = copyRegion(sheet3, (x, y, r, g, b) =>
+  y <= 345 && x >= 205 && x <= 660 && isWhite(r, g, b) && ahoge.data[(y * W + x) * 4 + 3] === 0);
+
+const bowHeadR = copyRegion(sheet3, (x, y, r, g, b) =>
+  x >= 225 && x <= 345 && y >= 195 && y <= 345 && isNavy(r, g, b));
+const bowHeadL = copyRegion(sheet3, (x, y, r, g, b) =>
+  x >= 520 && x <= 645 && y >= 195 && y <= 345 && isNavy(r, g, b));
+
+const headFinR = copyRegion(sheet3, (x, y, r, g, b) =>
+  x >= 105 && x <= 315 && y >= 320 && y <= 500 && (isHairBlue(r, g, b) || isWhite(r, g, b)));
+const headFinL = copyRegion(sheet3, (x, y, r, g, b) =>
+  x >= 550 && x <= 760 && y >= 320 && y <= 500 && (isHairBlue(r, g, b) || isWhite(r, g, b)));
+
+const hairBangs = (() => {
+  const base = copyRegion(sheet3, (x, y, r, g, b) => {
+    if (!isHairBlue(r, g, b)) return false;
+    if (ahoge.data[(y * W + x) * 4 + 3] > 0) return false;
+    if (headFinR.data[(y * W + x) * 4 + 3] > 0 || headFinL.data[(y * W + x) * 4 + 3] > 0) return false;
+    return x >= 285 && x <= 580 && y >= 95 && y <= 445;
+  });
+  // fill the crown gap between headdress and bangs with the master's own crown hair
+  const crown = copyRegion(master, (x, y, r, g, b) =>
+    isHairBlue(r, g, b) && x >= 278 && x <= 588 && y >= 82 && y <= 315);
+  return mergeInto(base, crown);
+})();
+
+const hairSideR = copyRegion(sheet3, (x, y, r, g, b) => {
+  if (!isHairBlue(r, g, b)) return false;
+  if (ahoge.data[(y * W + x) * 4 + 3] > 0) return false;
+  if (headFinR.data[(y * W + x) * 4 + 3] > 0) return false;
+  if (hairBangs.data[(y * W + x) * 4 + 3] > 0) return false;
+  return x < MID_X && y >= 200;
+});
+const hairSideL = copyRegion(sheet3, (x, y, r, g, b) => {
+  if (!isHairBlue(r, g, b)) return false;
+  if (ahoge.data[(y * W + x) * 4 + 3] > 0) return false;
+  if (headFinL.data[(y * W + x) * 4 + 3] > 0) return false;
+  if (hairBangs.data[(y * W + x) * 4 + 3] > 0) return false;
+  return x >= MID_X && y >= 200;
+});
+
+// ---------- face features ----------
+
+const eyeR = splitEye(master, eyeRBox);
+const eyeL = splitEye(master, eyeLBox);
+const starryR = extractStarry(exprHappy, eyeRBox, eyeRCenter);
+const starryL = extractStarry(exprHappy, eyeLBox, eyeLCenter);
+const closedR = extractClosedEye(exprPout, { x0: 250, y0: 330, x1: 400, y1: 400 });
+const closedL = extractClosedEye(exprPout, { x0: 455, y0: 330, x1: 595, y1: 400 });
+
+const browR = copyRegion(master, (x, y, r, g, b) => {
+  if (x < 255 || x > 395 || y < 288 || y > 330) return false;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum < 165 && b - r < 60 && !isHairBlue(r, g, b);
+});
+const browL = copyRegion(master, (x, y, r, g, b) => {
+  if (x < 460 || x > 585 || y < 288 || y > 330) return false;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum < 165 && b - r < 60 && !isHairBlue(r, g, b);
+});
+
+const nose = extractNose(master);
+const mouthClosed = copyRegion(master, (x, y, r, g, b) => {
+  if (x < 396 || x > 470 || y < 403 || y > 436) return false;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return r - b > 9 && lum < 208 && g < 185;
+});
+const openMouth = splitOpenMouth(exprHappy);
+const mouthPout = copyRegion(exprPout, (x, y, r, g, b) => {
+  if (x < 405 || x > 462 || y < 398 || y > 452) return false;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return r - b > 15 && lum < 225 && g < 190;
+});
+
+// ---------- write pack ----------
+
+const writer = createAtomicPackWriter(TARGET_DIR, 'muse', W, H);
+const reg = (o) => writer.registerPart(o);
+const noSanity = { includeInSanity: false };
+
+reg({ id: 'whale_tail', name: 'Whale Tail', nameZh: '鲸鱼尾巴', group: 'accessory', png: whaleTail, pivotPx: [640, 800], meshCols: 16, meshRows: 14 });
+reg({ id: 'back_hair', name: 'Back Hair', nameZh: '波浪背发', group: 'hair', png: backHair, pivotPx: [432, 300], meshCols: 16, meshRows: 14 });
+reg({ id: 'arm_R', name: 'Right Arm & Sleeve', nameZh: '右手臂与泡泡袖', group: 'body', png: armR, pivotPx: [325, 515], meshCols: 10, meshRows: 14 });
+reg({ id: 'arm_L', name: 'Left Arm & Sleeve', nameZh: '左手臂与泡泡袖', group: 'body', png: armL, pivotPx: [540, 515], meshCols: 10, meshRows: 14 });
+reg({ id: 'body_inner', name: 'Body, Neck & Legs', nameZh: '躯干、延伸颈与腿部', group: 'body', png: bodyInner, pivotPx: [432, 640], meshCols: 16, meshRows: 36 });
+reg({ id: 'neck_shadow', name: 'Neck Shadow', nameZh: '颈部动态阴影', group: 'body', png: neckShadow, pivotPx: [432, 466], meshCols: 6, meshRows: 4, clipBy: 'body_inner' });
+reg({ id: 'skirt_pleated', name: 'Pleated Skirt', nameZh: '女仆裙摆', group: 'body', png: skirtPleated, pivotPx: [432, 665], meshCols: 16, meshRows: 14 });
+reg({ id: 'waist_bow_back_R', name: 'Right Waist Frill', nameZh: '右腰侧围裙褶边', group: 'body', png: waistBowR, pivotPx: [300, 675], meshCols: 6, meshRows: 6 });
+reg({ id: 'waist_bow_back_L', name: 'Left Waist Frill', nameZh: '左腰侧围裙褶边', group: 'body', png: waistBowL, pivotPx: [565, 675], meshCols: 6, meshRows: 6 });
+reg({ id: 'apron_main', name: 'Apron', nameZh: '白色围裙', group: 'body', png: apronMain, pivotPx: [432, 665], meshCols: 14, meshRows: 14 });
+reg({ id: 'bodice_chest', name: 'Bodice & Chest Bow', nameZh: '上身与胸前蝴蝶结', group: 'body', png: bodiceChest, pivotPx: [432, 525], meshCols: 14, meshRows: 12 });
+reg({ id: 'face_base', name: 'Earless Face', nameZh: '无耳脸部底模', group: 'head', png: faceBase, pivotPx: [432, 378], meshCols: 14, meshRows: 14 });
+reg({ id: 'nose', name: 'Nose', nameZh: '鼻尖', group: 'face', png: nose, pivotPx: [432, 398], meshCols: 2, meshRows: 2 });
+
+function regEye(side, eye, starry, closed, center) {
+  const c = center;
+  reg({ id: `eye_${side}_sclera`, name: `${side} Sclera`, nameZh: `${side === 'R' ? '右' : '左'}眼眼白（蒙版）`, group: 'face', png: eye.sclera, pivotPx: c, meshCols: 8, meshRows: 4 });
+  reg({ id: `eye_${side}_iris`, name: `${side} Iris`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜（鳞光）`, group: 'face', png: eye.iris, pivotPx: c, meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: [c[0], c[1] + 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + (side === 'R' ? 4 : -4), c[1] + 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - (side === 'R' ? 4 : -4), c[1] - 4], meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_starry`, name: `${side} Starry`, nameZh: `${side === 'R' ? '右' : '左'}眼星芒`, group: 'face', png: starry, pivotPx: c, meshCols: 4, meshRows: 4, clipBy: `eye_${side}_sclera`, ...noSanity });
+  reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: [c[0], c[1] + 10], meshCols: 6, meshRows: 2 });
+  reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: [c[0], c[1] - 8], meshCols: 10, meshRows: 4 });
+  reg({ id: `eye_${side}_crease`, name: `${side} Crease`, nameZh: `${side === 'R' ? '右' : '左'}眼双眼皮褶皱`, group: 'face', png: eye.crease, pivotPx: [c[0], c[1] - 14], meshCols: 6, meshRows: 2 });
+  reg({ id: `eye_${side}_closed`, name: `${side} Closed Eye`, nameZh: `${side === 'R' ? '右' : '左'}眼微笑闭眼`, group: 'face', png: closed, pivotPx: c, meshCols: 6, meshRows: 4, ...noSanity });
+}
+regEye('R', eyeR, starryR, closedR, eyeRCenter);
+regEye('L', eyeL, starryL, closedL, eyeLCenter);
+
+reg({ id: 'brow_R', name: 'Right Brow', nameZh: '右眉毛', group: 'face', png: browR, pivotPx: [316, 306], meshCols: 6, meshRows: 2 });
+reg({ id: 'brow_L', name: 'Left Brow', nameZh: '左眉毛', group: 'face', png: browL, pivotPx: [512, 306], meshCols: 6, meshRows: 2 });
+reg({ id: 'mouth_cavity', name: 'Mouth Cavity', nameZh: '口腔内壁（蒙版）', group: 'face', png: openMouth.cavity, pivotPx: mouthCenter, meshCols: 6, meshRows: 6, ...noSanity });
+reg({ id: 'mouth_tongue', name: 'Tongue', nameZh: '舌头', group: 'face', png: openMouth.tongue, pivotPx: [432, 428], meshCols: 4, meshRows: 4, clipBy: 'mouth_cavity', ...noSanity });
+reg({ id: 'mouth_teeth', name: 'Teeth', nameZh: '上排牙齿', group: 'face', png: openMouth.teeth, pivotPx: [432, 410], meshCols: 4, meshRows: 2, clipBy: 'mouth_cavity', ...noSanity });
+reg({ id: 'mouth_lip_open', name: 'Open Lips', nameZh: '张口唇线', group: 'face', png: openMouth.lipOpen, pivotPx: mouthCenter, meshCols: 6, meshRows: 4, ...noSanity });
+reg({ id: 'mouth_pout', name: 'Pout', nameZh: '嘟嘴圆唇', group: 'face', png: mouthPout, pivotPx: [432, 422], meshCols: 6, meshRows: 4, ...noSanity });
+reg({ id: 'mouth_closed', name: 'Closed Mouth', nameZh: '闭口微笑唇线', group: 'face', png: mouthClosed, pivotPx: mouthCenter, meshCols: 6, meshRows: 2 });
+
+reg({ id: 'head_fin_R', name: 'Right Whale Fin Ear', nameZh: '右鲸鱼鳍耳', group: 'accessory', png: headFinR, pivotPx: [300, 398], meshCols: 8, meshRows: 6 });
+reg({ id: 'head_fin_L', name: 'Left Whale Fin Ear', nameZh: '左鲸鱼鳍耳', group: 'accessory', png: headFinL, pivotPx: [565, 398], meshCols: 8, meshRows: 6 });
+reg({ id: 'maid_headdress', name: 'Maid Headdress', nameZh: '女仆头饰', group: 'accessory', png: maidHeaddress, pivotPx: [432, 205], meshCols: 10, meshRows: 6 });
+reg({ id: 'ahoge', name: 'Ahoge', nameZh: '呆毛', group: 'hair', png: ahoge, pivotPx: [432, 140], meshCols: 6, meshRows: 8 });
+reg({ id: 'hair_side_R', name: 'Right Side Hair', nameZh: '右侧发', group: 'hair', png: hairSideR, pivotPx: [305, 365], meshCols: 10, meshRows: 14 });
+reg({ id: 'hair_side_L', name: 'Left Side Hair', nameZh: '左侧发', group: 'hair', png: hairSideL, pivotPx: [560, 365], meshCols: 10, meshRows: 14 });
+reg({ id: 'hair_bangs', name: 'Bangs', nameZh: '刘海与发冠', group: 'hair', png: hairBangs, pivotPx: [432, 235], meshCols: 14, meshRows: 10 });
+reg({ id: 'bow_head_L', name: 'Left Headdress Bow', nameZh: '左头饰蝴蝶结', group: 'accessory', png: bowHeadL, pivotPx: [582, 268], meshCols: 6, meshRows: 6 });
+reg({ id: 'bow_head_R', name: 'Right Headdress Bow', nameZh: '右头饰蝴蝶结', group: 'accessory', png: bowHeadR, pivotPx: [283, 268], meshCols: 6, meshRows: 6 });
+
+// avatar: head + upper body crop of master
+{
+  const av = new PNG({ width: 490, height: 500 });
+  for (let y = 0; y < 500; y++) {
+    for (let x = 0; x < 490; x++) {
+      const si = ((60 + y) * W + (190 + x)) * 4;
+      const di = (y * 490 + x) * 4;
+      av.data[di] = master.data[si]; av.data[di + 1] = master.data[si + 1];
+      av.data[di + 2] = master.data[si + 2]; av.data[di + 3] = master.data[si + 3];
+    }
+  }
+  writer.writeAvatar(av);
+}
+
+const rig = writer.commit(
+  {
+    modelName: 'muse-whale-maid-nb3',
+    version: '1.0.0',
+    headPivot,
+    neckPivot,
+    eyeLCenter,
+    eyeRCenter,
+    mouthCenter,
+  },
+  path.join(SRC_DIR, 'composite-check.png')
+);
+console.log(`Wrote ${rig.parts.length} parts to ${TARGET_DIR}`);
+console.log('Composite sanity:', path.join(SRC_DIR, 'composite-check.png'));
