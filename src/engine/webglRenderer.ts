@@ -1254,10 +1254,15 @@ export class Live2DWebGLRenderer {
     const uwRaw = (this.fBodyPivotY - yIn) / this.fUpperSpan;
     const uw = uwRaw < 0 ? 0 : uwRaw > 1.05 ? 1.05 : uwRaw;
     let nx = xIn + this.fBx * 16 * uw * depthParallax;
-    const ny =
-      yIn -
-      this.fBy * 8.5 * uw * depthParallax -
-      (applyBreathLift ? this.fBreath * 7.2 * uw : 0);
+    let ny = yIn - this.fBy * 8.5 * uw * depthParallax;
+    if (applyBreathLift) {
+      // Share the same lift at the neck, sleeves, and bodice. Expansion peaks
+      // just below the shoulders and fades before the skirt reaches the hips.
+      const breath = this.fBreath - 0.5;
+      const chest = Math.max(0, 1 - Math.abs((yIn - this.fNeckBase0Y) / (this.fUpperSpan * 0.14) - 1));
+      ny -= uw * (3.6 + breath * (10 + 11 * chest));
+      nx += (xIn - this.fNeckBase0X) * breath * 0.05 * chest;
+    }
     nx = this.fBodyPivotX + (nx - this.fBodyPivotX) * (1 - Math.abs(this.fBx) * 0.05 * uw);
     const uwRoll = 0.32 + 0.68 * uw;
     const rollTheta = this.fBzRad * 0.52 * (uwRoll < 1 ? uwRoll : 1);
@@ -1913,13 +1918,12 @@ export class Live2DWebGLRenderer {
           y = finRootY + (y - finRootY) * squash;
           this.rotate2DInPlace(x, y, finRootX, finRootY, perk);
           if (role === PartRole.HEAD_FIN) {
-            // Whale fin ears sit at the sides of the head like ears: on yaw
-            // the far fin foreshortens (tucks) and the near fin opens up,
-            // with negative parallax so they lag behind the face turn.
-            // (Cat ears keep the old stretch — they sit on top of the head.)
+            // The base follows the cheek. Only the outer fin lags as the
+            // head turns, so the attachment stays seated at the temple.
+            const finFlex = Math.min(1, Math.abs(bx0 - finRootX) / b.w);
             x = finRootX + (this.tmpX - finRootX) * Math.max(0.58, 1 + ax * sideSign * 0.24);
             y = this.tmpY;
-            this.applyHeadTransformInPlace(x, y, -0.3, -0.08, 0.05);
+            this.applyHeadTransformInPlace(x, y, 0.42 - 0.66 * finFlex, 0.36 - 0.4 * finFlex, 0.055);
           } else {
             x = finRootX + (this.tmpX - finRootX) * (1 + ax * sideSign * 0.09);
             y = this.tmpY;

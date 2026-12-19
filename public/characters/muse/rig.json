@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "modelName": "muse-whale-maid-nb3",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "deformScale": 1.65,
   "headPivot": [
     405,
@@ -9,7 +9,7 @@
   ],
   "neckPivot": [
     405,
-    462
+    481
   ],
   "eyeLCenter": [
     463,
@@ -33,17 +33,17 @@
       "group": "accessory",
       "zIndex": 0,
       "pivot": [
-        481,
-        819
+        449,
+        784
       ],
-      "meshCols": 16,
-      "meshRows": 14,
+      "meshCols": 22,
+      "meshRows": 20,
       "src": "./characters/muse/parts/whale_tail.png",
       "bounds": {
-        "x": 386,
-        "y": 275,
-        "w": 475,
-        "h": 611
+        "x": 393,
+        "y": 526,
+        "w": 464,
+        "h": 430
       },
       "visible": true,
       "opacity": 1
@@ -62,10 +62,10 @@
       "meshRows": 16,
       "src": "./characters/muse/parts/back_hair.png",
       "bounds": {
-        "x": 61,
+        "x": 133,
         "y": 109,
-        "w": 678,
-        "h": 717
+        "w": 537,
+        "h": 604
       },
       "visible": true,
       "opacity": 1
@@ -84,10 +84,10 @@
       "meshRows": 36,
       "src": "./characters/muse/parts/body_inner.png",
       "bounds": {
-        "x": 308,
-        "y": 388,
-        "w": 188,
-        "h": 747
+        "x": 307,
+        "y": 387,
+        "w": 189,
+        "h": 748
       },
       "visible": true,
       "opacity": 1
@@ -106,10 +106,10 @@
       "meshRows": 5,
       "src": "./characters/muse/parts/neck_shadow.png",
       "bounds": {
-        "x": 324,
-        "y": 404,
-        "w": 162,
-        "h": 64
+        "x": 329,
+        "y": 415,
+        "w": 152,
+        "h": 48
       },
       "visible": true,
       "opacity": 1,
@@ -211,16 +211,16 @@
       "zIndex": 8,
       "pivot": [
         300,
-        509
+        521
       ],
-      "meshCols": 10,
-      "meshRows": 14,
+      "meshCols": 12,
+      "meshRows": 20,
       "src": "./characters/muse/parts/arm_R.png",
       "bounds": {
-        "x": 164,
-        "y": 476,
-        "w": 147,
-        "h": 306
+        "x": 134,
+        "y": 490,
+        "w": 177,
+        "h": 335
       },
       "visible": true,
       "opacity": 1
@@ -233,16 +233,16 @@
       "zIndex": 9,
       "pivot": [
         510,
-        509
+        521
       ],
-      "meshCols": 10,
-      "meshRows": 14,
+      "meshCols": 12,
+      "meshRows": 20,
       "src": "./characters/muse/parts/arm_L.png",
       "bounds": {
         "x": 499,
-        "y": 476,
-        "w": 147,
-        "h": 306
+        "y": 490,
+        "w": 177,
+        "h": 335
       },
       "visible": true,
       "opacity": 1
@@ -261,54 +261,10 @@
       "meshRows": 12,
       "src": "./characters/muse/parts/bodice_chest.png",
       "bounds": {
-        "x": 285,
-        "y": 439,
-        "w": 240,
-        "h": 184
-      },
-      "visible": true,
-      "opacity": 1
-    },
-    {
-      "id": "head_fin_R",
-      "name": "Right Whale Fin Ear",
-      "nameZh": "右鲸鱼鳍耳",
-      "group": "accessory",
-      "zIndex": 11,
-      "pivot": [
-        253,
-        380
-      ],
-      "meshCols": 8,
-      "meshRows": 6,
-      "src": "./characters/muse/parts/head_fin_R.png",
-      "bounds": {
-        "x": 142,
-        "y": 331,
-        "w": 119,
-        "h": 97
-      },
-      "visible": true,
-      "opacity": 1
-    },
-    {
-      "id": "head_fin_L",
-      "name": "Left Whale Fin Ear",
-      "nameZh": "左鲸鱼鳍耳",
-      "group": "accessory",
-      "zIndex": 12,
-      "pivot": [
-        557,
-        380
-      ],
-      "meshCols": 8,
-      "meshRows": 6,
-      "src": "./characters/muse/parts/head_fin_L.png",
-      "bounds": {
-        "x": 549,
-        "y": 331,
-        "w": 119,
-        "h": 97
+        "x": 279,
+        "y": 465,
+        "w": 252,
+        "h": 158
       },
       "visible": true,
       "opacity": 1
@@ -318,7 +274,7 @@
       "name": "Earless Face",
       "nameZh": "无耳脸部底模",
       "group": "head",
-      "zIndex": 13,
+      "zIndex": 11,
       "pivot": [
         405,
         378
@@ -340,7 +296,7 @@
       "name": "Nose",
       "nameZh": "鼻尖",
       "group": "face",
-      "zIndex": 14,
+      "zIndex": 12,
       "pivot": [
         405,
         375
@@ -362,7 +318,7 @@
       "name": "R Sclera",
       "nameZh": "右眼眼白（蒙版）",
       "group": "face",
-      "zIndex": 15,
+      "zIndex": 13,
       "pivot": [
         347,
         347
@@ -384,7 +340,7 @@
       "name": "R Iris",
       "nameZh": "右眼虹膜（鳞光）",
       "group": "face",
-      "zIndex": 16,
+      "zIndex": 14,
       "pivot": [
         347,
         347
@@ -407,7 +363,7 @@
       "name": "R Iris Glow",
       "nameZh": "右眼虹膜辉光",
       "group": "face",
-      "zIndex": 17,
+      "zIndex": 15,
       "pivot": [
         347,
         351
@@ -430,7 +386,7 @@
       "name": "R Sub Highlight",
       "nameZh": "右眼次高光",
       "group": "face",
-      "zIndex": 18,
+      "zIndex": 16,
       "pivot": [
         366,
         357
@@ -453,7 +409,7 @@
       "name": "R Main Highlight",
       "nameZh": "右眼主高光",
       "group": "face",
-      "zIndex": 19,
+      "zIndex": 17,
       "pivot": [
         336,
         337
@@ -476,7 +432,7 @@
       "name": "R Starry",
       "nameZh": "右眼星芒",
       "group": "face",
-      "zIndex": 20,
+      "zIndex": 18,
       "pivot": [
         347,
         347
@@ -499,7 +455,7 @@
       "name": "R Lower Lashes",
       "nameZh": "右眼下睫毛",
       "group": "face",
-      "zIndex": 21,
+      "zIndex": 19,
       "pivot": [
         347,
         357
@@ -521,7 +477,7 @@
       "name": "R Upper Lashes",
       "nameZh": "右眼上睫毛",
       "group": "face",
-      "zIndex": 22,
+      "zIndex": 20,
       "pivot": [
         347,
         339
@@ -543,7 +499,7 @@
       "name": "R Crease",
       "nameZh": "右眼双眼皮褶皱",
       "group": "face",
-      "zIndex": 23,
+      "zIndex": 21,
       "pivot": [
         347,
         333
@@ -565,7 +521,7 @@
       "name": "R Closed Eye",
       "nameZh": "右眼微笑闭眼",
       "group": "face",
-      "zIndex": 24,
+      "zIndex": 22,
       "pivot": [
         347,
         347
@@ -587,7 +543,7 @@
       "name": "L Sclera",
       "nameZh": "左眼眼白（蒙版）",
       "group": "face",
-      "zIndex": 25,
+      "zIndex": 23,
       "pivot": [
         463,
         347
@@ -609,7 +565,7 @@
       "name": "L Iris",
       "nameZh": "左眼虹膜（鳞光）",
       "group": "face",
-      "zIndex": 26,
+      "zIndex": 24,
       "pivot": [
         463,
         347
@@ -632,7 +588,7 @@
       "name": "L Iris Glow",
       "nameZh": "左眼虹膜辉光",
       "group": "face",
-      "zIndex": 27,
+      "zIndex": 25,
       "pivot": [
         463,
         351
@@ -655,7 +611,7 @@
       "name": "L Sub Highlight",
       "nameZh": "左眼次高光",
       "group": "face",
-      "zIndex": 28,
+      "zIndex": 26,
       "pivot": [
         482,
         357
@@ -678,7 +634,7 @@
       "name": "L Main Highlight",
       "nameZh": "左眼主高光",
       "group": "face",
-      "zIndex": 29,
+      "zIndex": 27,
       "pivot": [
         452,
         337
@@ -701,7 +657,7 @@
       "name": "L Starry",
       "nameZh": "左眼星芒",
       "group": "face",
-      "zIndex": 30,
+      "zIndex": 28,
       "pivot": [
         463,
         347
@@ -724,7 +680,7 @@
       "name": "L Lower Lashes",
       "nameZh": "左眼下睫毛",
       "group": "face",
-      "zIndex": 31,
+      "zIndex": 29,
       "pivot": [
         463,
         357
@@ -746,7 +702,7 @@
       "name": "L Upper Lashes",
       "nameZh": "左眼上睫毛",
       "group": "face",
-      "zIndex": 32,
+      "zIndex": 30,
       "pivot": [
         463,
         339
@@ -768,7 +724,7 @@
       "name": "L Crease",
       "nameZh": "左眼双眼皮褶皱",
       "group": "face",
-      "zIndex": 33,
+      "zIndex": 31,
       "pivot": [
         463,
         333
@@ -790,7 +746,7 @@
       "name": "L Closed Eye",
       "nameZh": "左眼微笑闭眼",
       "group": "face",
-      "zIndex": 34,
+      "zIndex": 32,
       "pivot": [
         463,
         347
@@ -812,7 +768,7 @@
       "name": "Right Brow",
       "nameZh": "右眉毛",
       "group": "face",
-      "zIndex": 35,
+      "zIndex": 33,
       "pivot": [
         339,
         292
@@ -834,7 +790,7 @@
       "name": "Left Brow",
       "nameZh": "左眉毛",
       "group": "face",
-      "zIndex": 36,
+      "zIndex": 34,
       "pivot": [
         471,
         292
@@ -856,7 +812,7 @@
       "name": "Mouth Cavity",
       "nameZh": "口腔内壁（蒙版）",
       "group": "face",
-      "zIndex": 37,
+      "zIndex": 35,
       "pivot": [
         405,
         401
@@ -878,7 +834,7 @@
       "name": "Tongue",
       "nameZh": "舌头",
       "group": "face",
-      "zIndex": 38,
+      "zIndex": 36,
       "pivot": [
         405,
         411
@@ -901,7 +857,7 @@
       "name": "Teeth",
       "nameZh": "上排牙齿",
       "group": "face",
-      "zIndex": 39,
+      "zIndex": 37,
       "pivot": [
         405,
         393
@@ -924,7 +880,7 @@
       "name": "Open Lips",
       "nameZh": "张口唇线",
       "group": "face",
-      "zIndex": 40,
+      "zIndex": 38,
       "pivot": [
         405,
         401
@@ -946,7 +902,7 @@
       "name": "Pout",
       "nameZh": "嘟嘴圆唇",
       "group": "face",
-      "zIndex": 41,
+      "zIndex": 39,
       "pivot": [
         405,
         399
@@ -968,7 +924,7 @@
       "name": "Closed Mouth",
       "nameZh": "闭口微笑唇线",
       "group": "face",
-      "zIndex": 42,
+      "zIndex": 40,
       "pivot": [
         405,
         396
@@ -990,7 +946,7 @@
       "name": "Maid Headdress",
       "nameZh": "女仆头饰",
       "group": "accessory",
-      "zIndex": 43,
+      "zIndex": 41,
       "pivot": [
         405,
         205
@@ -1012,7 +968,7 @@
       "name": "Right Side Hair",
       "nameZh": "右侧发",
       "group": "hair",
-      "zIndex": 44,
+      "zIndex": 42,
       "pivot": [
         268,
         266
@@ -1022,9 +978,9 @@
       "src": "./characters/muse/parts/hair_side_R.png",
       "bounds": {
         "x": 203,
-        "y": 224,
-        "w": 189,
-        "h": 412
+        "y": 222,
+        "w": 163,
+        "h": 414
       },
       "visible": true,
       "opacity": 1
@@ -1034,7 +990,7 @@
       "name": "Left Side Hair",
       "nameZh": "左侧发",
       "group": "hair",
-      "zIndex": 45,
+      "zIndex": 43,
       "pivot": [
         542,
         266
@@ -1043,10 +999,54 @@
       "meshRows": 20,
       "src": "./characters/muse/parts/hair_side_L.png",
       "bounds": {
-        "x": 449,
-        "y": 218,
-        "w": 145,
-        "h": 413
+        "x": 464,
+        "y": 226,
+        "w": 106,
+        "h": 405
+      },
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_R",
+      "name": "Right Whale Fin Ear",
+      "nameZh": "右鲸鱼鳍耳",
+      "group": "accessory",
+      "zIndex": 44,
+      "pivot": [
+        282,
+        368
+      ],
+      "meshCols": 12,
+      "meshRows": 6,
+      "src": "./characters/muse/parts/head_fin_R.png",
+      "bounds": {
+        "x": 142,
+        "y": 337,
+        "w": 146,
+        "h": 90
+      },
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_L",
+      "name": "Left Whale Fin Ear",
+      "nameZh": "左鲸鱼鳍耳",
+      "group": "accessory",
+      "zIndex": 45,
+      "pivot": [
+        528,
+        368
+      ],
+      "meshCols": 12,
+      "meshRows": 6,
+      "src": "./characters/muse/parts/head_fin_L.png",
+      "bounds": {
+        "x": 522,
+        "y": 337,
+        "w": 146,
+        "h": 90
       },
       "visible": true,
       "opacity": 1
@@ -1068,7 +1068,7 @@
         "x": 204,
         "y": 119,
         "w": 391,
-        "h": 240
+        "h": 220
       },
       "visible": true,
       "opacity": 1

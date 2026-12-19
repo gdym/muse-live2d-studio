@@ -90,18 +90,82 @@ test('fin ears mirror around the head and side curls finish at similar heights',
   assert.ok(Math.abs(bottom(bounds('hair_side_L')) - bottom(bounds('hair_side_R'))) < 8);
 });
 
-test('neutral composite retains the original outline and solid interior', () => {
+function partAlpha(id) {
+  const { src, bounds } = rig.parts.find(p => p.id === id);
+  const img = png('public/' + src);
+  return (x, y) => {
+    const u = Math.floor((x - bounds.x) * img.width / bounds.w);
+    const v = Math.floor((y - bounds.y) * img.height / bounds.h);
+    if (u < 0 || u >= img.width || v < 0 || v >= img.height) return 0;
+    return img.data[(v * img.width + u) * 4 + 3];
+  };
+}
+
+test('both wrists meet the cuffs and five fingers separate below each palm', () => {
+  for (const side of ['R', 'L']) {
+    const alpha = partAlpha('arm_' + side);
+    // Sample along and across the tilted wrist in sheet coordinates.
+    const hand = (x, y) => {
+      const px = 202 + x * Math.cos(0.39) - y * Math.sin(0.39);
+      return alpha(side === 'R' ? px : 2 * rig.headPivot[0] - px,
+        730 + y * Math.cos(0.39) + x * Math.sin(0.39));
+    };
+    for (let y = -20; y < 43; y++) assert.ok(hand(0, y) > 200, side + ' wrist gap');
+    let digits = 0;
+    for (let x = -50; x <= 50; x++) {
+      if (hand(x, 60) >= 128 && hand(x - 1, 60) < 128) digits++;
+    }
+    assert.equal(digits, 5, side);
+  }
+});
+
+test('tail runs from the hip under the hem to a waist-height fluke', () => {
+  const tail = rig.parts.find(p => p.id === 'whale_tail');
+  const alpha = partAlpha(tail.id);
+  for (const id of ['skirt_pleated', 'body_inner', 'back_hair']) {
+    assert.ok(tail.zIndex < rig.parts.find(p => p.id === id).zIndex);
+  }
+  assert.ok(tail.bounds.y > 500 && tail.bounds.y < 600);
+  assert.ok(partAlpha('skirt_pleated')(...tail.pivot) > 200);
+  const path = [tail.pivot, [490, 842], [545, 887], [615, 893], [688, 860],
+    [741, 791], [754, 687], [750, 642]];
+  for (let i = 1; i < path.length; i++) {
+    const [x, y] = path[i - 1], [x1, y1] = path[i];
+    for (let j = 0; j <= 100; j++) {
+      assert.ok(alpha(x + (x1 - x) * j / 100, y + (y1 - y) * j / 100) > 200, 'tail gap at segment ' + i);
+    }
+  }
+});
+
+test('bangs clear both eyes and the neck is visible between chin and collar', () => {
+  const bangs = partAlpha('hair_bangs');
+  for (const [x, y] of [rig.eyeLCenter, rig.eyeRCenter]) {
+    for (let i = x - 33; i <= x + 33; i++) {
+      for (let j = y - 26; j < y + 25; j++) assert.ok(bangs(i, j) < 32);
+    }
+  }
+  const neck = partAlpha('body_inner'), chin = partAlpha('face_base'), collar = partAlpha('bodice_chest');
+  const x = rig.neckPivot[0];
+  for (let y = 450; y <= 467; y++) {
+    assert.ok(neck(x, y) > 240 && chin(x, y) < 20 && collar(x, y) < 20);
+  }
+});
+
+test('neutral composite retains the dress, legs and solid interior', () => {
   const master = png('assets-src/muse/master_front.png');
   const check = png('assets-src/muse/composite-check.png');
   assert.deepEqual([check.width, check.height], [master.width, master.height]);
   let foreground = 0, missing = 0;
   for (let i = 0; i < master.data.length; i += 4) {
+    // The original outer curls, hands and shoulder-height tail have been
+    // replaced. Compare only the unchanged head, dress and leg regions.
+    const x = i / 4 % master.width, y = Math.floor(i / 4 / master.width);
+    if (Math.abs(x - rig.headPivot[0]) > (y < 860 ? 175 : 100)) continue;
     const d = master.data;
     if (d[i + 1] > Math.max(d[i], d[i + 2]) + 10) continue;
     foreground++;
     if (check.data[i + 3] < 128) missing++;
   }
-  // Allow for loose curls and the tapered tail tip at the sheet edge.
   assert.ok(missing / foreground < 0.02, `${missing} missing of ${foreground} foreground pixels`);
   for (const [x, top, bottom] of [[405, 135, 855], [355, 865, 1100], [450, 865, 1100]]) {
     for (let y = top; y <= bottom; y++) {

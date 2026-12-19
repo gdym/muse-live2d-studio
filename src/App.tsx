@@ -867,12 +867,14 @@ export function App() {
     let lastTime = performance.now();
     let uiSyncAccum = 0;
     let lastDetectedState = false;
+    let lastEyesClosed = false;
     let fpsFrames = 0;
     let fpsTimer = performance.now();
 
     const frame = (now: number) => {
       rafId = requestAnimationFrame(frame);
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const elapsed = Math.max(0, (now - lastTime) / 1000);
+      const dt = Math.min(elapsed, 0.05);
       lastTime = now;
 
       fpsFrames++;
@@ -1003,7 +1005,7 @@ export function App() {
       }
 
       if (isPetOpen) {
-        uiSyncAccum += dt;
+        uiSyncAccum += elapsed;
         if (uiSyncAccum >= 0.08) {
           uiSyncAccum = 0;
           setUiParams({ ...manualParamsRef.current });
@@ -1012,7 +1014,7 @@ export function App() {
       }
 
       const finalParams = physicsRef.current.update(
-        dt,
+        elapsed,
         working,
         physicsConfigRef.current,
         allowAutoBlink
@@ -1040,11 +1042,15 @@ export function App() {
 
       rendererRef.current?.render(finalParams, effectiveOpts);
 
-      uiSyncAccum += dt;
+      uiSyncAccum += elapsed;
+      // Publish lid contact and release even when they fall between UI samples.
+      const eyesClosed = finalParams.ParamEyeLOpen === 0 && finalParams.ParamEyeROpen === 0;
+      const syncParams = uiSyncAccum >= 0.066 || eyesClosed !== lastEyesClosed;
+      lastEyesClosed = eyesClosed;
       const detectedChanged =
         latestTelemetry !== null && latestTelemetry.faceDetected !== lastDetectedState;
-      if (uiSyncAccum >= 0.066 || detectedChanged) {
-        if (uiSyncAccum >= 0.066) {
+      if (syncParams || detectedChanged) {
+        if (syncParams) {
           uiSyncAccum = 0;
           setUiParams({ ...finalParams });
         }

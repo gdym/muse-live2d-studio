@@ -13,7 +13,7 @@ const W = 864, H = 1152;
 // All source sheets share the same landmarks. The canvas includes space for the
 // tail on the right, so neither the face nor the dress is centred on W/2.
 const AXIS = 405;
-const headPivot = [AXIS, 426], neckPivot = [AXIS, 462];
+const headPivot = [AXIS, 426], neckPivot = [AXIS, 481];
 // Preserve the 1.3 lid paths at full size. Move the gaze a pixel farther
 // in than the sockets to keep both pupils focused in the frontal pose.
 const socketShift = 4;
@@ -24,7 +24,7 @@ const sheets = [
   'master_front.png', 'sheet1_clean_body.png', 'sheet2_back_hair_tail.png',
   'sheet3_front_hair_fins.png', 'expr_happy_open.png',
 ];
-assertSourcesExist(SRC_DIR, [...sheets, 'hand-relaxed.png']);
+assertSourcesExist(SRC_DIR, [...sheets, 'hand-open.png']);
 const [master, base, rear, front, happy] = sheets.map(name => {
   const source = loadRequiredPng(SRC_DIR, name, W, H);
   const { data } = chromaKeyGreen(source);
@@ -138,49 +138,80 @@ function glow(x, y, rx, ry, color) {
   ctx.restore();
 }
 
-// Separate the lower curls from the tail along their painted outline. Fill
-// the hidden arc of the tail so that a head roll can reveal the entire fin.
-const backHair = layer(() => cut(rear, `M40 0 H600 L605 400 L685 500 L688 534
+// Keep the curls above the cuffs and leave room for the fluke to move.
+const backHair = layer(() => {
+  // Retain the full crown behind the ears when the ringlets swing away.
+  // Fade into the shorter curls well inside their silhouette.
+  const crown = createCanvas(W, H);
+  const brush = crown.getContext('2d');
+  brush.drawImage(rear, 0, 0, 600, 470, 13, 0, 600, 470);
+  brush.globalCompositeOperation = 'destination-in';
+  brush.fillStyle = ramp(brush.createLinearGradient(0, 328, 0, 411), ['#fff', '#ffffff00']);
+  brush.fillRect(0, 0, W, H);
+  ctx.drawImage(crown, 0, 0);
+  ctx.translate(AXIS, 118);
+  ctx.scale(0.79, 0.84);
+  ctx.translate(-AXIS, -118);
+  cut(rear, `M40 0 H600 L605 400 L685 500 L688 534
  C694 556 681 574 700 593 Q695 599 683 597 C718 607 740 670 711 700
  Q729 703 736 718 C745 751 688 791 654 734 Q599 733 581 744
  C544 754 530 786 560 803 Q585 816 589 789 Q593 764 566 777
  C608 735 616 822 565 824 Q535 825 510 781 Q482 804 452 780
- Q415 800 396 785 L390 830 H40Z`));
+ Q415 800 396 785 L390 830 H40Z`);
+});
+const tailPivot = [449, 784];
 const whaleTail = layer(() => {
-  // Restore the hidden side of the bend with concentric bands of blue.
-  // Feather the transition into the speckled outer edge of the source.
-  const arc = 'M389 756 C623 728 680 647 694 460 L727 460 C839 727 665 929 475 874 Q414 848 389 756Z';
-  fill(arc, ramp(ctx.createRadialGradient(527, 632, 110, 527, 632, 254),
-    ['#152549', '#203e77', '#375b99', '#648cc4', '#9abde4', '#809cc6']));
-  line(arc, '#264575', 1.3);
-  for (let i = 0; i < 84; i++) {
-    const a = (i * 0.65) % 1.42, r = 171 + (i * 23) % 44;
-    oval(527 + Math.cos(a) * r, 632 + Math.sin(a) * r, i % 3 + 0.5, i % 4 + 1, '#d7ebff54');
+  // The broad base emerges below the hem beside the leg. The light belly,
+  // highlights and spots bend with the same mesh all the way to the fluke.
+  const arc = 'M396 715 C505 858 716 914 738 664 L765 663 C830 842 712 973 557 950 C471 938 395 848 396 715Z';
+  ctx.save();
+  ctx.clip(new Path2D(arc));
+  fill(arc, ramp(ctx.createRadialGradient(572, 741, 84, 572, 741, 219),
+    ['#111e45','#1d3772','#284f94','#417dba','#87bfe2','#486d9e']));
+  fill('M416 813 C559 1018 790 903 778 696 L852 710 V980 H416Z',
+    vertical(751, 960, '#92b9d43b','#b3d8f7d9','#d6e8ff','#9bafd0'));
+  line('M506 900 C590 953 739 925 774 784', '#d4faff70', 2);
+  glow(464, 818, 144, 135, '#0b163ee8');
+  for (let i = 0; i < 67; i++) {
+    const a = (i * 0.647) % 1.69, r = 142 + (i * i * 11 + i * 7) % 47;
+    const x = 572 + Math.sin(a) * r, y = 741 + Math.cos(a) * r;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-a);
+    oval(0, 0, i % 4 + 1, i % 3 + 0.6, i % 5 ? '#c4ecff77' : '#ecffffa3');
+    ctx.restore();
   }
+  ctx.restore();
+  line(arc, '#264575', 1.35);
+  // Preserve the original brushed fluke and feather its neck into the bend.
   const texture = createCanvas(W, H);
   const brush = texture.getContext('2d');
   brush.drawImage(rear, 0, 0);
   brush.globalCompositeOperation = 'destination-in';
-  brush.fillStyle = ramp(brush.createLinearGradient(0, 480, 0, 612), ['#fff','#ffffff00']);
+  brush.fillStyle = ramp(brush.createLinearGradient(0, 473, 0, 544), ['#fff','#ffffff00']);
   brush.fillRect(0, 0, W, H);
   ctx.save();
-  ctx.clip(new Path2D('M601 260 H865 V622 H690 L688 466 L610 428Z'));
+  ctx.clip(new Path2D(arc + ' M590 480 H864 V677 H590Z'));
+  ctx.translate(752, 670);
+  ctx.rotate(-0.07);
+  ctx.scale(0.73, 0.75);
+  ctx.translate(-711, -472);
+  ctx.clip(new Path2D('M601 260 H858 Q861 322 858 378 Q848 438 801 466 L765 544 H685 L688 466 L610 428Z'));
   ctx.drawImage(texture, 0, 0);
   ctx.restore();
-  ctx.globalCompositeOperation = 'destination-in';
-  fill('M0 0 H842 Q864 324 858 378 Q849 435 810 462 L813 920 H0Z', '#fff');
 });
 
 // The inner layer continues behind both collar and skirt. Keep the master's
 // shoe outlines and knee shading, with spare stocking length above the hem.
 const bodyInner = layer(() => {
-  fill('M374 390 H436 L439 472 L493 512 L479 741 H326 L310 515 L371 471Z',
-    vertical(408, 490, '#a16f70', '#f0bcaa', '#ffecdf'));
+  const neck = 'M373 390 H437 C433 449 428 465 443 477 L493 512 L479 741 H326 L310 515 L367 477 C382 465 377 449 373 390Z';
+  fill(neck, vertical(424, 486, '#ad6c6c', '#efb2a1', '#ffe2d1', '#ffebd9', '#e5aa9b'));
+  line(neck, '#944d546e', 1.1);
   cut(base, 'M317 830 H493 L484 890 H326Z');
   for (const x of [357, 453]) oval(x, 832, 41, 65, vertical(830, 900, '#956669','#f1c5b3'));
   cut(master, 'M319 852 Q405 866 491 852 L495 1015 L508 1145 H304 L315 1015Z');
 });
-const neckShadow = layer(() => glow(405, 436, 82, 31, '#74384cca'));
+const neckShadow = layer(() => glow(405, 439, 77, 23, '#74384ca6'));
 const skirtPleated = layer(() => {
   const skirt = 'M311 596 Q405 573 499 596 C561 665 568 711 607 760 Q617 795 580 813 Q405 906 230 813 Q193 795 203 760 C242 711 249 665 311 596Z';
   fill(skirt, ramp(ctx.createLinearGradient(210, 670, 606, 670),
@@ -228,7 +259,11 @@ function frill(mirror) {
 }
 const waistBowR = frill(false), waistBowL = frill(true);
 const bodiceChest = layer(() => {
-  const dress = 'M289 491 Q319 476 371 453 H439 Q491 476 521 491 L490 605 Q405 635 320 605Z';
+  // Lower the lace collar, keeping the bottom seam fixed at the apron.
+  ctx.translate(0, 618);
+  ctx.scale(1, 0.85);
+  ctx.translate(0, -618);
+  const dress = 'M282 501 Q297 467 371 453 L405 477 L439 453 Q513 467 528 501 L490 605 Q405 635 320 605Z';
   fill(dress, vertical(465, 621, '#101633','#354875','#26325b','#364069','#161d3e'));
   line(dress, '#101630', 1.4);
   for (const mirrored of [false, true]) {
@@ -246,22 +281,27 @@ const bodiceChest = layer(() => {
     }
     ctx.restore();
   }
-  cut(master, `M365 441 Q406 450 443 441 L450 469 L458 478 L453 501
+  cut(master, `M365 441 L381 447 Q382 454 397 454 L405 461 L413 454 Q429 454 429 447 L443 441 L450 469 L458 478 L453 501
     L462 531 L466 551 Q468 598 397 605 L387 581 L363 565 L348 548
     L365 510 L371 489Z`);
 });
-const hand = loadRequiredPng(SRC_DIR, 'hand-relaxed.png', 320, 330);
+const hand = loadRequiredPng(SRC_DIR, 'hand-open.png', 512, 768);
 const handLayer = createCanvas(hand.width, hand.height);
 handLayer.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(hand.data), hand.width, hand.height), 0, 0);
 function sleeve(mirror) {
   return layer(() => {
-    // Only use the fingers and palm from the inset. Underlap the original
-    // ruffle so that both sides follow the existing sleeve mesh seamlessly.
+    // The wrist extends underneath the cuff, then opens into a relaxed
+    // palm. Draw the hand in the sleeve mesh to keep their seam watertight.
     ctx.save();
-    ctx.clip(new Path2D('M190 723 Q199 726 209 723 Q212 734 220 740 L221 750 L208 781 H160 V744Z'));
+    ctx.translate(202, 730);
+    ctx.rotate(0.39);
+    ctx.scale(0.207, 0.16);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(handLayer, 160.8, 718, 62.4, 64.35);
+    ctx.drawImage(handLayer, -246, -97);
     ctx.restore();
+    ctx.translate(0, 729);
+    ctx.scale(1, 0.944);
+    ctx.translate(0, -729);
     const outline = `M304 480 Q278 469 267 532 Q239 551 244 591
       Q212 615 201 661 Q155 655 172 713 L190 724 Q196 728 208 724
       Q210 737 220 741 L231 742
@@ -460,7 +500,35 @@ const mouthPout = feature(() => {
 
 // Cut the keyed front sheet along its natural strand boundaries. Leave
 // underlap at the crown, fin roots and temples for the pendulum motion.
-const fin = () => cut(front, 'M120 382 L173 367 Q210 354 242 333 Q237 396 259 415 L250 426 H120Z');
+function fin() {
+  // Continue the pearly underside into the temple instead of terminating
+  // the ear at the keyed edge of the side curl.
+  const outline = 'M145 388 C189 373 228 323 269 345 Q280 351 285 368 C264 408 237 433 185 422 Q148 409 145 395Z';
+  ctx.save();
+  ctx.clip(new Path2D(outline));
+  fill(outline, vertical(339, 423, '#152044', '#285295', '#4282c6', '#80bcee', '#4374a2'));
+  fill('M137 389 C210 420 246 408 281 372 L285 433 H135Z',
+    ramp(ctx.createLinearGradient(171, 0, 281, 0), ['#e3e3f5','#a7abc8','#65688d','#39436f']));
+  const tip = createCanvas(W, H);
+  const brush = tip.getContext('2d');
+  brush.drawImage(front, 0, 0);
+  brush.globalCompositeOperation = 'destination-in';
+  brush.fillStyle = ramp(brush.createLinearGradient(190, 0, 240, 0), ['#fff', '#ffffff00']);
+  brush.fillRect(0, 0, W, H);
+  ctx.drawImage(tip, 0, 0);
+  glow(277, 357, 46, 42, '#131a49ce');
+  fill('M224 354 Q265 328 277 366 Q260 343 224 354Z',
+    ramp(ctx.createLinearGradient(224, 0, 277, 0), ['#5577ba33','#789ee692','#8aa6f144']));
+  fill('M233 402 Q277 384 264 357 Q275 367 251 390Z', '#28467b9c');
+  line('M228 405 Q262 397 272 372', '#bedfff88', 1.15);
+  line('M226 360 Q248 345 262 353 M208 397 Q251 393 258 376', '#93bded63', 0.85);
+  fill('M259 339 Q262 367 287 384 L291 336Z', vertical(339, 379, '#19204ac0','#274885dd','#679ed7'));
+  for (const [x, y, r] of [[217, 384, 1.5], [225, 378, 2.2], [229, 386, 1], [245, 368, 1.6]]) {
+    oval(x, y, r, r * 0.8, '#c9edffa9');
+  }
+  ctx.restore();
+  line(outline, '#21376399', 1.05);
+}
 const headFinR = layer(fin), headFinL = layer(fin, true);
 // Feather the keyed edge where hair passes in front of the eyes. Keep
 // interior brushwork sharp and leave the long locks below the jaw alone.
@@ -483,18 +551,23 @@ function fringe(draw) {
   return part;
 }
 // Balance the two ringlet tips while leaving their individual curves intact.
-function sideCurl(contour, stretch) {
+function sideCurl(contour, stretch, spread) {
   return fringe(() => {
+    ctx.save();
+    ctx.clip(new Path2D('M0 0 H864 V380 H0Z'));
+    cut(front, contour);
+    ctx.restore();
+    ctx.clip(new Path2D('M0 380 H864 V660 H0Z'));
     ctx.translate(0, 380);
-    ctx.scale(1, stretch);
+    ctx.transform(1, 0, spread, stretch, 0, 0);
     ctx.translate(0, -380);
     cut(front, contour);
   });
 }
-const hairSideR = sideCurl(`M245 243 Q311 197 337 245 L311 284 L337 350
- L340 440 L396 453 V660 H251 L259 411 Q237 397 242 335 L205 355Z`, 0.95);
-const hairSideL = sideCurl(`M483 229 L566 266 L595 329 L552 328 L550 441
- L540 642 H419 L443 395 L505 317Z`, 1.05);
+const hairSideR = sideCurl(`M245 243 Q280 215 301 232 L294 284 L303 322 L337 350
+ L340 440 L396 453 V660 H251 L259 411 Q237 397 242 335 L205 355Z`, 0.95, -0.11);
+const hairSideL = sideCurl(`M498 229 L553 265 L568 349 L550 441
+ L540 642 H419 L443 395 L511 315Z`, 1.05, 0.11);
 const maidHeaddress = layer(() => {
   cut(front, `M190 170 L286 109 L309 106 L322 77 H380 L402 107 L418 94 L425 75 H562
  L605 277 L556 306 Q503 196 409 165 Q303 179 235 294 L195 300Z`);
@@ -504,10 +577,22 @@ const maidHeaddress = layer(() => {
 });
 const bowHeadR = layer(() => cut(front, 'M225 269 L246 223 L247 247 L235 277Z'));
 const bowHeadL = layer(() => cut(front, 'M537 214 L554 204 L562 231 L551 229 L576 265 L563 278Z'));
-const hairBangs = fringe(() => cut(front, `M222 288 Q254 246 297 173 Q355 115 393 122
- L402 132 Q415 107 480 151 Q536 191 566 283 L607 330 L558 327
- L545 277 L523 345 L450 305 L448 361 H339 L326 340 L302 299
- Q294 308 287 311 Q280 305 258 278 L230 331 L203 328Z`));
+const hairBangs = fringe(() => {
+  // Keep the painted crown seated under the headdress. Taper the trim
+  // toward the temples so both pupils remain visible as the bangs swing.
+  ctx.save();
+  ctx.clip(new Path2D(`M222 288 Q254 246 297 173 Q355 115 393 122
+   L402 132 Q415 107 480 151 Q536 191 566 283 L607 330 L558 327
+   L545 277 L523 345 L450 305 L448 361 H339 L326 340 L302 299
+   Q294 308 287 311 Q280 305 258 278 L230 331 L203 328Z`));
+  for (let x = 200; x < 610; x++) {
+    const t = Math.max(0, Math.min(1, (174 - Math.abs(x - AXIS)) / 110));
+    const length = 1 - 0.295 * t * t * (3 - 2 * t);
+    ctx.drawImage(front, x, 0, 1, 170, x, 0, 1, 170);
+    ctx.drawImage(front, x, 170, 1, 194, x, 170, 1, 194 * length);
+  }
+  ctx.restore();
+});
 const ahoge = layer(() => cut(front, 'M280 117 V16 H426 L416 92 L405 137 L397 94 L346 64Z'));
 // ---------- write pack ----------
 
@@ -515,7 +600,7 @@ const writer = createAtomicPackWriter(TARGET_DIR, 'muse', W, H);
 const reg = (o) => writer.registerPart(o);
 const noSanity = { includeInSanity: false };
 
-reg({ id: 'whale_tail', name: 'Whale Tail', nameZh: '鲸鱼尾巴', group: 'accessory', png: whaleTail, pivotPx: [481, 819], meshCols: 16, meshRows: 14 });
+reg({ id: 'whale_tail', name: 'Whale Tail', nameZh: '鲸鱼尾巴', group: 'accessory', png: whaleTail, pivotPx: tailPivot, meshCols: 22, meshRows: 20 });
 reg({ id: 'back_hair', name: 'Back Hair', nameZh: '波浪背发', group: 'hair', png: backHair, pivotPx: [AXIS, headPivot[1]], meshCols: 18, meshRows: 16 });
 reg({ id: 'body_inner', name: 'Body, Neck & Legs', nameZh: '躯干、延伸颈与腿部', group: 'body', png: bodyInner, pivotPx: [AXIS, 640], meshCols: 16, meshRows: 36 });
 reg({ id: 'neck_shadow', name: 'Neck Shadow', nameZh: '颈部动态阴影', group: 'body', png: neckShadow, pivotPx: [AXIS, 440], meshCols: 10, meshRows: 5, clipBy: 'body_inner' });
@@ -523,11 +608,9 @@ reg({ id: 'skirt_pleated', name: 'Pleated Skirt', nameZh: '女仆裙摆', group:
 reg({ id: 'waist_bow_back_R', name: 'Right Waist Frill', nameZh: '右腰侧围裙褶边', group: 'body', png: waistBowR, pivotPx: [300, 675], meshCols: 6, meshRows: 6 });
 reg({ id: 'waist_bow_back_L', name: 'Left Waist Frill', nameZh: '左腰侧围裙褶边', group: 'body', png: waistBowL, pivotPx: [510, 675], meshCols: 6, meshRows: 6 });
 reg({ id: 'apron_main', name: 'Apron', nameZh: '白色围裙', group: 'body', png: apronMain, pivotPx: [AXIS, 665], meshCols: 14, meshRows: 14 });
-reg({ id: 'arm_R', name: 'Right Arm & Sleeve', nameZh: '右手臂与泡泡袖', group: 'body', png: armR, pivotPx: [300, 509], meshCols: 10, meshRows: 14 });
-reg({ id: 'arm_L', name: 'Left Arm & Sleeve', nameZh: '左手臂与泡泡袖', group: 'body', png: armL, pivotPx: [510, 509], meshCols: 10, meshRows: 14 });
+reg({ id: 'arm_R', name: 'Right Arm & Sleeve', nameZh: '右手臂与泡泡袖', group: 'body', png: armR, pivotPx: [300, 521], meshCols: 12, meshRows: 20 });
+reg({ id: 'arm_L', name: 'Left Arm & Sleeve', nameZh: '左手臂与泡泡袖', group: 'body', png: armL, pivotPx: [510, 521], meshCols: 12, meshRows: 20 });
 reg({ id: 'bodice_chest', name: 'Bodice & Chest Bow', nameZh: '上身与胸前蝴蝶结', group: 'body', png: bodiceChest, pivotPx: [AXIS, 525], meshCols: 14, meshRows: 12 });
-reg({ id: 'head_fin_R', name: 'Right Whale Fin Ear', nameZh: '右鲸鱼鳍耳', group: 'accessory', png: headFinR, pivotPx: [253, 380], meshCols: 8, meshRows: 6 });
-reg({ id: 'head_fin_L', name: 'Left Whale Fin Ear', nameZh: '左鲸鱼鳍耳', group: 'accessory', png: headFinL, pivotPx: [2 * AXIS - 253, 380], meshCols: 8, meshRows: 6 });
 reg({ id: 'face_base', name: 'Earless Face', nameZh: '无耳脸部底模', group: 'head', png: faceBase, pivotPx: [AXIS, 378], meshCols: 16, meshRows: 18 });
 reg({ id: 'nose', name: 'Nose', nameZh: '鼻尖', group: 'face', png: nose, pivotPx: [AXIS, 375], meshCols: 2, meshRows: 2 });
 
@@ -558,6 +641,8 @@ reg({ id: 'mouth_closed', name: 'Closed Mouth', nameZh: '闭口微笑唇线', gr
 reg({ id: 'maid_headdress', name: 'Maid Headdress', nameZh: '女仆头饰', group: 'accessory', png: maidHeaddress, pivotPx: [AXIS, 205], meshCols: 10, meshRows: 6 });
 reg({ id: 'hair_side_R', name: 'Right Side Hair', nameZh: '右侧发', group: 'hair', png: hairSideR, pivotPx: [268, 266], meshCols: 12, meshRows: 20 });
 reg({ id: 'hair_side_L', name: 'Left Side Hair', nameZh: '左侧发', group: 'hair', png: hairSideL, pivotPx: [2 * AXIS - 268, 266], meshCols: 12, meshRows: 20 });
+reg({ id: 'head_fin_R', name: 'Right Whale Fin Ear', nameZh: '右鲸鱼鳍耳', group: 'accessory', png: headFinR, pivotPx: [282, 368], meshCols: 12, meshRows: 6 });
+reg({ id: 'head_fin_L', name: 'Left Whale Fin Ear', nameZh: '左鲸鱼鳍耳', group: 'accessory', png: headFinL, pivotPx: [2 * AXIS - 282, 368], meshCols: 12, meshRows: 6 });
 reg({ id: 'hair_bangs', name: 'Bangs', nameZh: '刘海与发冠', group: 'hair', png: hairBangs, pivotPx: [AXIS, 235], meshCols: 16, meshRows: 12 });
 reg({ id: 'ahoge', name: 'Ahoge', nameZh: '呆毛', group: 'hair', png: ahoge, pivotPx: [AXIS, 140], meshCols: 6, meshRows: 8 });
 reg({ id: 'bow_head_L', name: 'Left Headdress Bow', nameZh: '左头饰蝴蝶结', group: 'accessory', png: bowHeadL, pivotPx: [551, 222], meshCols: 6, meshRows: 6 });
@@ -569,7 +654,7 @@ writer.writeAvatar(avatar);
 
 const rig = writer.commit({
   modelName: 'muse-whale-maid-nb3',
-  version: '1.5.0',
+  version: '1.6.0',
   deformScale: 1.65,
   headPivot, neckPivot, eyeLCenter, eyeRCenter, mouthCenter,
 }, path.join(SRC_DIR, 'composite-check.png'));
