@@ -14,15 +14,17 @@ const W = 864, H = 1152;
 // tail on the right, so neither the face nor the dress is centred on W/2.
 const AXIS = 405;
 const headPivot = [AXIS, 426], neckPivot = [AXIS, 462];
-const eyeScaleX = 0.80, eyeScaleY = 0.74;
-const eyeRCenter = [349, 344], eyeLCenter = [2 * AXIS - eyeRCenter[0], eyeRCenter[1]];
-const browPivotR = [347, 303], browPivotL = [2 * AXIS - browPivotR[0], browPivotR[1]];
-const mouthY = 400, mouthCenter = [AXIS, mouthY];
+// Preserve the 1.3 lid paths at full size. Move the gaze a pixel farther
+// in than the sockets to keep both pupils focused in the frontal pose.
+const socketShift = 4;
+const eyeRCenter = [342 + socketShift + 1, 347], eyeLCenter = [2 * AXIS - eyeRCenter[0], eyeRCenter[1]];
+const browPivotR = [339, 292], browPivotL = [471, 292];
+const mouthY = 396, mouthCenter = [AXIS, mouthY];
 const sheets = [
   'master_front.png', 'sheet1_clean_body.png', 'sheet2_back_hair_tail.png',
   'sheet3_front_hair_fins.png', 'expr_happy_open.png',
 ];
-assertSourcesExist(SRC_DIR, sheets);
+assertSourcesExist(SRC_DIR, [...sheets, 'hand-relaxed.png']);
 const [master, base, rear, front, happy] = sheets.map(name => {
   const source = loadRequiredPng(SRC_DIR, name, W, H);
   const { data } = chromaKeyGreen(source);
@@ -190,7 +192,7 @@ const skirtPleated = layer(() => {
     Q624 792 596 814 Q588 827 571 826 Q556 844 531 844
     Q519 856 500 852 Q485 866 464 859 Q443 874 424 866 Q401 878 377 863
     Q359 869 344 859 Q326 863 314 852 Q289 855 276 846 Q253 842 243 834
-    Q221 831 218 819 Q186 808 198 789 L204 769 L230 758 Q255 698 298 650Z`);
+    Q221 831 218 819 Q186 808 198 789 L210 768 L230 758 Q255 698 298 650Z`);
   // Continue the skirt pleats behind the removable apron.
   const underApron = 'M308 605 H502 C515 630 559 738 491 765 Q408 855 319 765 C248 738 295 630 308 605Z';
   ctx.clip(new Path2D(underApron));
@@ -248,11 +250,21 @@ const bodiceChest = layer(() => {
     L462 531 L466 551 Q468 598 397 605 L387 581 L363 565 L348 548
     L365 510 L371 489Z`);
 });
+const hand = loadRequiredPng(SRC_DIR, 'hand-relaxed.png', 320, 330);
+const handLayer = createCanvas(hand.width, hand.height);
+handLayer.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(hand.data), hand.width, hand.height), 0, 0);
 function sleeve(mirror) {
   return layer(() => {
+    // Only use the fingers and palm from the inset. Underlap the original
+    // ruffle so that both sides follow the existing sleeve mesh seamlessly.
+    ctx.save();
+    ctx.clip(new Path2D('M190 723 Q199 726 209 723 Q212 734 220 740 L221 750 L208 781 H160 V744Z'));
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(handLayer, 160.8, 718, 62.4, 64.35);
+    ctx.restore();
     const outline = `M304 480 Q278 469 267 532 Q239 551 244 591
-      Q212 615 201 661 Q155 655 172 713 L189 725 Q159 750 158 792
-      L168 793 Q176 775 196 760 Q188 786 198 784 L219 741 L231 742
+      Q212 615 201 661 Q155 655 172 713 L190 724 Q196 728 208 724
+      Q210 737 220 741 L231 742
       Q262 665 309 605 L306 498Z`;
     cut(master, outline);
   }, mirror);
@@ -281,26 +293,38 @@ function feature(draw, mirror = false) {
   return png;
 }
 
+// Apply a light local edit to the original round silhouette. Interpolate
+// just one side of the jaw and reflect its control points across the chin.
+const faceStrength = 0.30;
+const blendLandmark = (base, target) => Math.round(base + (target - base) * faceStrength);
 const faceBase = layer(() => {
-  const jaw = 'M405 160 C554 160 543 335 498 391 C472 423 427 452 405 452 C383 452 338 423 312 391 C267 335 256 160 405 160Z';
+  const contour = [
+    [566, 160], [blendLandmark(555, 525), blendLandmark(356, 340)],
+    [blendLandmark(506, 486), blendLandmark(408, 388)],
+    [blendLandmark(478, 458), blendLandmark(437, 427)],
+    [blendLandmark(427, 430), blendLandmark(445, 455)],
+  ];
+  const reflected = contour.slice().reverse().map(([x, y]) => [2 * AXIS - x, y]);
+  const jaw = `M405 160 C${contour.join(' ')} 405 ${blendLandmark(445, 455)} ${reflected.join(' ')} 405 160Z`;
   ctx.save();
   ctx.clip(new Path2D(jaw));
-  fill(jaw, vertical(230, 453, '#f2cec0', '#ffe5d6', '#ffebdf', '#ffefe6', '#fee0d4'));
+  fill(jaw, vertical(230, 446, '#f2cec0', '#ffe5d6', '#ffebdf', '#ffefe6', '#fee0d4'));
   ctx.save();
-  ctx.translate(405, 305);
-  ctx.scale(0.84, 1);
-  oval(0, 0, 190, 190, ramp(ctx.createRadialGradient(0, 0, 114, 0, 0, 149),
+  ctx.translate(405, 314);
+  ctx.scale(1.07, 1);
+  oval(0, 0, 190, 190, ramp(ctx.createRadialGradient(0, 0, 107, 0, 0, 134),
     ['#b2575300','#c15b5504','#d1665911','#c0615522','#9e494665']));
   ctx.restore();
-  for (const x of [339, 471]) {
-    glow(x, 375, 46, 23, '#f9726d53');
-    glow(x, 378, 30, 12, '#f9898531');
-    for (let i = -3; i <= 3; i++) {
+  const blushOffset = blendLandmark(77, 67);
+  for (const x of [AXIS - blushOffset, AXIS + blushOffset]) {
+    glow(x, 381, blendLandmark(57, 7), blendLandmark(30, 0), '#fa858149');
+    glow(x, 383, blendLandmark(36, 6), blendLandmark(15, 2), '#ff88852b');
+    for (let i = -2; i <= 2; i++) {
       const u = x + 4.4 * i;
-      line('M' + u + ' ' + (385 - Math.abs(i)) + ' l4 -7', '#d25b552a', 0.85);
+      line('M' + u + ' ' + (388 - Math.abs(i)) + ' l3 -5', '#d25b551e', 0.85);
     }
-    oval(x - 9, 374, 3.1, 1.1, '#fff9f1dd');
-    oval(x - 3, 373, 1.2, 0.8, '#fff9f1a0');
+    oval(x - 9, 379, 3.1, 1.1, '#fff9f1dd');
+    oval(x - 3, 378, 1.2, 0.8, '#fff9f1a0');
   }
   ctx.restore();
   line(jaw, '#975551', 1.05);
@@ -314,17 +338,13 @@ const nose = feature(() => {
 // The lids mirror across the nose, while reflections on both eyes face
 // the same window. Keep the full iris behind the moving sclera stencil.
 function makeEye(mirror) {
-  // Lid and lash paths were drawn about (342, 347) on the original sheet.
   const part = draw => feature(() => {
-    ctx.translate(...eyeRCenter);
-    ctx.scale(eyeScaleX, eyeScaleY);
-    ctx.translate(-342, -347);
+    ctx.translate(socketShift, 0);
     draw();
   }, mirror);
   const [cx, cy] = mirror ? eyeLCenter : eyeRCenter;
   const lens = draw => feature(() => {
     ctx.translate(cx, cy);
-    ctx.scale(eyeScaleX, eyeScaleY);
     draw();
   });
   const sclera = part(() => {
@@ -351,8 +371,8 @@ function makeEye(mirror) {
         i % 3 ? '#9cfbff26' : '#273d9826', 0.45 + (i % 4) * 0.4);
     }
     oval(0, -1, 12.2, 16.7, vertical(-18, 14, '#131336','#182056','#253b87','#437cce'));
-    oval(0, -2, 9.3, 13.9, vertical(-14, 10, '#0b0d24','#111437','#1c3474'));
-    glow(0, 10, 8, 5, '#6193f599');
+    oval(0, -1, 10.2, 13.4, vertical(-14, 10, '#090b27','#101338','#162769'));
+    glow(0, 11, 8, 4, '#6193f58c');
     glow(0, -19, 39, 21, '#0b0929d9');
     fill('M-26 -5 Q-9 -17 26 -11 Q13 -17 -4 -16 Q-18 -14 -26 -5Z', '#857ced40');
     line('M-23 10 Q-21 16 -16 18 M18 15 Q22 11 23 6', '#b4eaff88', 1.25);
@@ -366,10 +386,12 @@ function makeEye(mirror) {
   });
   const hlMain = lens(() => {
     glow(-11, -10, 12, 10, '#a8d0ff9f');
-    oval(-11, -10, 5.3, 4.3, '#fff');
-    oval(-4, -5.5, 1.9, 1.75, '#faffff');
+    oval(-11, -10, 5.9, 5, '#fff');
+    oval(-4, -4.5, 1.9, 1.75, '#faffff');
   });
   const hlSub = lens(() => {
+    glow(18, 10, 8, 7, '#bbfaffad');
+    fill('M18 4 Q18 9 24 10 Q18 11 18 16 Q17 11 12 10 Q17 9 18 4Z', '#edffffdc');
     oval(19, 10, 2.8, 2.2, '#fff7e9');
     oval(14, 14, 1.3, 1.1, '#fff');
     fill('M-28 4 Q-24 0 -19 2 Q-23 5 -28 4Z', '#eefbffdb');
@@ -405,31 +427,32 @@ function makeEye(mirror) {
     fill('M313 354 Q302 353 297 344 Q305 349 319 347 M326 344 Q318 344 314 335 Q321 341 334 340', '#362037');
     fill('M317 347 Q337 334 357 343 Q337 339 317 347Z', '#52508f9e');
   });
-  const brow = part(() => fill('M307 301 Q336 281 368 292 Q370 294 367 294.5 Q339 287 307 301Z',
-    ramp(ctx.createLinearGradient(307, 0, 370, 0), ['#925d60','#44314b','#383350'])));
+  const brow = feature(() => fill('M307 301 Q336 281 368 292 Q370 294 367 294.5 Q339 287 307 301Z',
+    ramp(ctx.createLinearGradient(307, 0, 370, 0), ['#925d60','#44314b','#383350'])), mirror);
   return { sclera, iris, glow: glowLayer, hlSub, hlMain, lashesLower, lashesUpper, crease, starry, closed, brow };
 }
 const eyeR = makeEye(false), eyeL = makeEye(true);
 
 const mouthClosed = feature(() => {
-  glow(405, 400, 18, 4, '#ed8d862e');
-  fill('M385 397 Q405 403 425 397 Q405 407 385 397Z',
-    ramp(ctx.createLinearGradient(384, 0, 426, 0), ['#9d4345','#de796b','#a04545']));
-  line('M386 397.2 L389 398.4 M424 397.2 L421 398.4', '#9c4848', 1.4);
-  oval(405, 403.2, 3.2, 0.72, '#fff9f1');
+  glow(405, 396, 15, 4, '#ed8d862e');
+  fill('M389 392 Q405 400 421 392 C417 396 412 399 405 399 C398 399 393 396 389 392Z',
+    ramp(ctx.createLinearGradient(389, 0, 421, 0), ['#963f4b','#d66b69','#963f4b']));
+  line('M389 392 Q391 394 394 395 M421 392 Q419 394 416 395', '#a7494d', 1.45);
+  oval(405, 400, 2.9, 0.72, '#fff9f1');
 });
-const lip = 'M378 394 C383 388 427 388 432 394 C439 411 423 431 405 431 C387 431 371 411 378 394Z';
+const lip = 'M383 391 C388 386 422 386 427 391 C432 405 419 422 405 422 C391 422 378 405 383 391Z';
 const openMouth = {
-  cavity: feature(() => fill(lip, vertical(391, 431, '#491721','#943439','#fc968b'))),
+  cavity: feature(() => fill(lip, vertical(387, 422, '#491721','#943439','#fc968b'))),
   tongue: feature(() => {
-    oval(405, 421, 22, 15, '#db6261');
-    oval(405, 424, 20, 13, '#fe9695');
-    glow(400, 417, 9, 4, '#ffcfbe90');
+    oval(405, 414, 18, 13, '#db6261');
+    oval(405, 416, 16, 11, '#fe9695');
+    glow(401, 410, 8, 3, '#ffcfbe90');
   }),
-  teeth: layer(() => cut(happy, 'M385 389 Q405 387 425 389 Q422 398 405 397 Q389 398 385 389Z', -1, 2)),
-  lipOpen: feature(() => line(lip, vertical(390, 430, '#672431','#c2605f'), 1.8)),
+  teeth: layer(() => cut(happy, 'M389 387 Q405 385 421 387 Q418 394 405 393 Q392 394 389 387Z', -1, -1)),
+  lipOpen: feature(() => line(lip, vertical(387, 422, '#672431','#c2605f'), 1.7)),
 };
 const mouthPout = feature(() => {
+  ctx.translate(0, mouthY - 400);
   oval(405, 403, 10, 10, '#a34142');
   oval(405, 404, 9, 9, vertical(395, 413, '#843836','#ed8181','#ffc3b7'));
   oval(405, 397, 3.5, 1, '#fff7ed');
@@ -437,8 +460,8 @@ const mouthPout = feature(() => {
 
 // Cut the keyed front sheet along its natural strand boundaries. Leave
 // underlap at the crown, fin roots and temples for the pendulum motion.
-const headFinR = layer(() => cut(front, 'M120 369 L242 333 Q237 396 259 415 L255 438 H120Z'));
-const headFinL = layer(() => cut(front, 'M552 330 L700 347 V443 H552Z'));
+const fin = () => cut(front, 'M120 382 L173 367 Q210 354 242 333 Q237 396 259 415 L250 426 H120Z');
+const headFinR = layer(fin), headFinL = layer(fin, true);
 // Feather the keyed edge where hair passes in front of the eyes. Keep
 // interior brushwork sharp and leave the long locks below the jaw alone.
 function fringe(draw) {
@@ -459,10 +482,19 @@ function fringe(draw) {
   }
   return part;
 }
-const hairSideR = fringe(() => cut(front, `M245 243 Q311 197 337 245 L311 284 L337 350
- L340 440 L396 453 V660 H251 L259 411 Q237 397 242 335 L205 355Z`));
-const hairSideL = fringe(() => cut(front, `M483 229 L566 266 L595 329 L552 328 L550 441
- L540 642 H419 L443 395 L505 317Z`));
+// Balance the two ringlet tips while leaving their individual curves intact.
+function sideCurl(contour, stretch) {
+  return fringe(() => {
+    ctx.translate(0, 380);
+    ctx.scale(1, stretch);
+    ctx.translate(0, -380);
+    cut(front, contour);
+  });
+}
+const hairSideR = sideCurl(`M245 243 Q311 197 337 245 L311 284 L337 350
+ L340 440 L396 453 V660 H251 L259 411 Q237 397 242 335 L205 355Z`, 0.95);
+const hairSideL = sideCurl(`M483 229 L566 266 L595 329 L552 328 L550 441
+ L540 642 H419 L443 395 L505 317Z`, 1.05);
 const maidHeaddress = layer(() => {
   cut(front, `M190 170 L286 109 L309 106 L322 77 H380 L402 107 L418 94 L425 75 H562
  L605 277 L556 306 Q503 196 409 165 Q303 179 235 294 L195 300Z`);
@@ -500,16 +532,15 @@ reg({ id: 'face_base', name: 'Earless Face', nameZh: '无耳脸部底模', group
 reg({ id: 'nose', name: 'Nose', nameZh: '鼻尖', group: 'face', png: nose, pivotPx: [AXIS, 375], meshCols: 2, meshRows: 2 });
 
 function regEye(side, eye, c) {
-  const offset = (x, y) => [c[0] + x * eyeScaleX, c[1] + y * eyeScaleY];
   reg({ id: `eye_${side}_sclera`, name: `${side} Sclera`, nameZh: `${side === 'R' ? '右' : '左'}眼眼白（蒙版）`, group: 'face', png: eye.sclera, pivotPx: c, meshCols: 12, meshRows: 6 });
   reg({ id: `eye_${side}_iris`, name: `${side} Iris`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜（鳞光）`, group: 'face', png: eye.iris, pivotPx: c, meshCols: 10, meshRows: 10, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: offset(0, 4), meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: offset(19, 10), meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: offset(-11, -10), meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: [c[0], c[1] + 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + 19, c[1] + 10], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - 11, c[1] - 10], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
   reg({ id: `eye_${side}_starry`, name: `${side} Starry`, nameZh: `${side === 'R' ? '右' : '左'}眼星芒`, group: 'face', png: eye.starry, pivotPx: c, meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera`, ...noSanity });
-  reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: offset(0, 10), meshCols: 10, meshRows: 3 });
-  reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: offset(0, -8), meshCols: 12, meshRows: 5 });
-  reg({ id: `eye_${side}_crease`, name: `${side} Crease`, nameZh: `${side === 'R' ? '右' : '左'}眼双眼皮褶皱`, group: 'face', png: eye.crease, pivotPx: offset(0, -14), meshCols: 10, meshRows: 3 });
+  reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: [c[0], c[1] + 10], meshCols: 10, meshRows: 3 });
+  reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: [c[0], c[1] - 8], meshCols: 12, meshRows: 5 });
+  reg({ id: `eye_${side}_crease`, name: `${side} Crease`, nameZh: `${side === 'R' ? '右' : '左'}眼双眼皮褶皱`, group: 'face', png: eye.crease, pivotPx: [c[0], c[1] - 14], meshCols: 10, meshRows: 3 });
   reg({ id: `eye_${side}_closed`, name: `${side} Closed Eye`, nameZh: `${side === 'R' ? '右' : '左'}眼微笑闭眼`, group: 'face', png: eye.closed, pivotPx: c, meshCols: 10, meshRows: 5, ...noSanity });
 }
 regEye('R', eyeR, eyeRCenter);
@@ -538,7 +569,7 @@ writer.writeAvatar(avatar);
 
 const rig = writer.commit({
   modelName: 'muse-whale-maid-nb3',
-  version: '1.4.0',
+  version: '1.5.0',
   deformScale: 1.65,
   headPivot, neckPivot, eyeLCenter, eyeRCenter, mouthCenter,
 }, path.join(SRC_DIR, 'composite-check.png'));

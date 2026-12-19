@@ -45,7 +45,7 @@ test('both eyes share the same light source and clip all lens layers to the lids
   }
 });
 
-test('neutral jaw tapers below the cheeks and both eyes fit the narrower face', () => {
+test('soft round cheeks taper gently toward a small raised smile', () => {
   const face = rig.parts.find(p => p.id === 'face_base');
   const img = png('public/' + face.src);
   function widthAt(y) {
@@ -57,17 +57,37 @@ test('neutral jaw tapers below the cheeks and both eyes fit the narrower face', 
     return width;
   }
   const cheekWidth = widthAt(rig.parts.find(p => p.id === 'nose').pivot[1]);
-  const jawWidth = widthAt(rig.mouthCenter[1]);
-  assert.ok(jawWidth > 0.75 * cheekWidth && jawWidth < 0.85 * cheekWidth);
+  const jawWidth = widthAt(400);
+  // The 1.3 contour measured 242 and 216 at these two landmarks.
+  assert.ok(cheekWidth > 0.9 * 242 && cheekWidth < 242);
+  assert.ok(jawWidth > 0.85 * cheekWidth && jawWidth < 0.9 * cheekWidth);
+  assert.ok(widthAt(440) > 0.3 * cheekWidth);
+  const smile = rig.parts.find(p => p.id === 'mouth_closed');
+  assert.ok(smile.bounds.w < 44 && rig.mouthCenter[1] < 400);
+});
+
+test('full-size 1.3 eye openings frame matching pupils and reflections', () => {
   for (const side of ['L', 'R']) {
     const mask = rig.parts.find(p => p.id === `eye_${side}_sclera`);
     const { w, h } = mask.bounds;
-    const faceWidth = widthAt(mask.pivot[1]);
-    // Bounds include two pixels of padding on all four sides.
-    assert.ok(w - 4 < 0.28 * faceWidth);
-    assert.ok(h - 4 < 0.69 * (w - 4));
+    // The mirrored contour rounds out by one pixel at the left edge.
+    assert.deepEqual([w, h], [side === 'L' ? 80 : 79, 57]);
     assert.deepEqual(mask.pivot, rig[`eye${side}Center`]);
   }
+  const spacing = rig.eyeLCenter[0] - rig.eyeRCenter[0];
+  assert.ok(spacing > 110 && spacing < 126);
+  for (const layer of ['iris', 'highlight_main', 'highlight_sub']) {
+    const tex = side => png(`public/characters/muse/parts/eye_${side}_${layer}.png`);
+    assert.ok(tex('L').data.equals(tex('R').data), layer);
+  }
+});
+
+test('fin ears mirror around the head and side curls finish at similar heights', () => {
+  const bounds = id => rig.parts.find(p => p.id === id).bounds;
+  const { x, y, w, h } = bounds('head_fin_R');
+  assert.deepEqual(bounds('head_fin_L'), { x: 2 * rig.headPivot[0] - x - w, y, w, h });
+  const bottom = ({ y, h }) => y + h;
+  assert.ok(Math.abs(bottom(bounds('hair_side_L')) - bottom(bounds('hair_side_R'))) < 8);
 });
 
 test('neutral composite retains the original outline and solid interior', () => {
