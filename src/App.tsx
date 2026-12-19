@@ -102,7 +102,7 @@ const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   breathSpeed: 1.0,
   breathAmp: 1.0,
   autoBlink: true,
-  blinkInterval: 3.4,
+  blinkInterval: 2.9,
   ledPulse: true,
 };
 
@@ -145,13 +145,6 @@ function lerp(a: number, b: number, t: number): number {
 function getIsMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
   return window.innerWidth < 1024;
-}
-
-// Leave room for the fluke on portrait screens and the toolbar below the shoes.
-function defaultView(mobile: boolean) {
-  return mobile
-    ? { zoom: 0.96, panX: -0.045, panY: 0.04 }
-    : { zoom: 0.85, panX: 0, panY: 0 };
 }
 
 function isLocalBridgeHost(): boolean {
@@ -272,7 +265,6 @@ export function App() {
   const [iphoneConnecting, setIphoneConnecting] = useState<boolean>(false);
   const [activeExpressionId, setActiveExpressionId] = useState<string>('default');
   const [activeVowelId, setActiveVowelId] = useState<VowelPreset['id'] | null>('REST');
-  const initialView = defaultView(getIsMobileViewport());
   const [renderOptions, setRenderOptions] = useState<RenderOptions>(() => ({
     showMeshWireframe: false,
     showPivots: false,
@@ -280,9 +272,9 @@ export function App() {
     backgroundStyle: initialQueryRef.current.obsMode
       ? 'transparent'
       : initialQueryRef.current.backgroundStyle ?? 'studio',
-    zoom: initialQueryRef.current.zoom ?? initialView.zoom,
-    panX: initialQueryRef.current.panX ?? initialView.panX,
-    panY: initialQueryRef.current.panY ?? initialView.panY,
+    zoom: initialQueryRef.current.zoom ?? (getIsMobileViewport() ? 1.18 : 0.88),
+    panX: initialQueryRef.current.panX ?? 0,
+    panY: initialQueryRef.current.panY ?? (getIsMobileViewport() ? -0.02 : -0.06),
   }));
 
   const [physicsConfig, setPhysicsConfig] = useState<PhysicsConfig>(() => ({
@@ -622,7 +614,9 @@ export function App() {
       setIsMobile(e.matches);
       setRenderOptions((p) => ({
         ...p,
-        ...defaultView(e.matches),
+        zoom: e.matches ? 1.18 : 0.88,
+        panX: 0,
+        panY: e.matches ? -0.02 : -0.06,
       }));
     };
     mq.addEventListener('change', onChange);
@@ -867,14 +861,12 @@ export function App() {
     let lastTime = performance.now();
     let uiSyncAccum = 0;
     let lastDetectedState = false;
-    let lastEyesClosed = false;
     let fpsFrames = 0;
     let fpsTimer = performance.now();
 
     const frame = (now: number) => {
       rafId = requestAnimationFrame(frame);
-      const elapsed = Math.max(0, (now - lastTime) / 1000);
-      const dt = Math.min(elapsed, 0.05);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
       fpsFrames++;
@@ -1005,7 +997,7 @@ export function App() {
       }
 
       if (isPetOpen) {
-        uiSyncAccum += elapsed;
+        uiSyncAccum += dt;
         if (uiSyncAccum >= 0.08) {
           uiSyncAccum = 0;
           setUiParams({ ...manualParamsRef.current });
@@ -1014,7 +1006,7 @@ export function App() {
       }
 
       const finalParams = physicsRef.current.update(
-        elapsed,
+        dt,
         working,
         physicsConfigRef.current,
         allowAutoBlink
@@ -1042,15 +1034,11 @@ export function App() {
 
       rendererRef.current?.render(finalParams, effectiveOpts);
 
-      uiSyncAccum += elapsed;
-      // Publish lid contact and release even when they fall between UI samples.
-      const eyesClosed = finalParams.ParamEyeLOpen === 0 && finalParams.ParamEyeROpen === 0;
-      const syncParams = uiSyncAccum >= 0.066 || eyesClosed !== lastEyesClosed;
-      lastEyesClosed = eyesClosed;
+      uiSyncAccum += dt;
       const detectedChanged =
         latestTelemetry !== null && latestTelemetry.faceDetected !== lastDetectedState;
-      if (syncParams || detectedChanged) {
-        if (syncParams) {
+      if (uiSyncAccum >= 0.066 || detectedChanged) {
+        if (uiSyncAccum >= 0.066) {
           uiSyncAccum = 0;
           setUiParams({ ...finalParams });
         }
@@ -1404,7 +1392,9 @@ export function App() {
   const handleResetView = useCallback(() => {
     setRenderOptions((p) => ({
       ...p,
-      ...defaultView(isMobileRef.current),
+      zoom: isMobileRef.current ? 1.18 : 0.88,
+      panX: 0,
+      panY: isMobileRef.current ? -0.02 : -0.06,
     }));
   }, []);
 
