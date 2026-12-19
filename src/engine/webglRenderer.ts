@@ -80,15 +80,7 @@ interface TailSpineMetrics {
   maxProj: number;
 }
 
-interface EyeAnchor {
-  center: RigManifest['eyeLCenter'];
-  scaleX: number;
-  scaleY: number;
-}
-
 interface UnifiedRigAnchors {
-  eyeL: EyeAnchor;
-  eyeR: EyeAnchor;
   headBase0X: number;
   headBase0Y: number;
   neckBase0X: number;
@@ -506,7 +498,7 @@ function classifyPartRole(meta: Live2DPartMeta): {
   if (id === 'skirt_pleated') {
     return { role: PartRole.SKIRT_PLEATED, sideSign: 0, isExactId: true };
   }
-  if (id.startsWith('skirt_') || id.startsWith('apron_') || id.startsWith('waist_bow_back_') || id.startsWith('lace_')) {
+  if (id.startsWith('skirt_') || id.startsWith('apron_') || id.startsWith('lace_')) {
     return { role: PartRole.CLOTH_SWAY, sideSign, isExactId: false };
   }
   if (id.startsWith('strap_')) {
@@ -624,20 +616,7 @@ function computeUnifiedAnchors(
   const finR = partMap.get('head_fin_R');
   const headdressBase = partMap.get('maid_headdress_base') ?? partMap.get('maid_headdress');
 
-  // Blink and gaze coefficients are authored for a 46 x 32 opening.
-  // Exclude the two pixels of transparent pack padding on each edge.
-  function eyeAnchor(side: 'L' | 'R'): EyeAnchor {
-    const bounds = partMap.get(`eye_${side}_sclera`)?.meta.bounds;
-    return {
-      center: side === 'L' ? manifest.eyeLCenter : manifest.eyeRCenter,
-      scaleX: bounds && bounds.w > 4 ? (bounds.w - 4) / 46 : manifest.deformScale,
-      scaleY: bounds && bounds.h > 4 ? (bounds.h - 4) / 32 : manifest.deformScale,
-    };
-  }
-
   return {
-    eyeL: eyeAnchor('L'),
-    eyeR: eyeAnchor('R'),
     headBase0X,
     headBase0Y,
     neckBase0X,
@@ -762,6 +741,8 @@ export class Live2DWebGLRenderer {
   private fMouthPucker = 0;
   private fMouthX = 0;
   private fCheekPuff = 0;
+  private fClosedFactorL = 0;
+  private fClosedFactorR = 0;
   private fPoutBlend = 0;
   private fOpenAlpha = 0;
   private fMouthScaleX = 1;
@@ -1254,15 +1235,10 @@ export class Live2DWebGLRenderer {
     const uwRaw = (this.fBodyPivotY - yIn) / this.fUpperSpan;
     const uw = uwRaw < 0 ? 0 : uwRaw > 1.05 ? 1.05 : uwRaw;
     let nx = xIn + this.fBx * 16 * uw * depthParallax;
-    let ny = yIn - this.fBy * 8.5 * uw * depthParallax;
-    if (applyBreathLift) {
-      // Share the same lift at the neck, sleeves, and bodice. Expansion peaks
-      // just below the shoulders and fades before the skirt reaches the hips.
-      const breath = this.fBreath - 0.5;
-      const chest = Math.max(0, 1 - Math.abs((yIn - this.fNeckBase0Y) / (this.fUpperSpan * 0.14) - 1));
-      ny -= uw * (3.6 + breath * (10 + 11 * chest));
-      nx += (xIn - this.fNeckBase0X) * breath * 0.05 * chest;
-    }
+    const ny =
+      yIn -
+      this.fBy * 8.5 * uw * depthParallax -
+      (applyBreathLift ? this.fBreath * 12.5 * uw : 0);
     nx = this.fBodyPivotX + (nx - this.fBodyPivotX) * (1 - Math.abs(this.fBx) * 0.05 * uw);
     const uwRoll = 0.32 + 0.68 * uw;
     const rollTheta = this.fBzRad * 0.52 * (uwRoll < 1 ? uwRoll : 1);
@@ -1401,6 +1377,17 @@ export class Live2DWebGLRenderer {
     this.fMouthX = Math.max(-1, Math.min(1, p.ParamMouthX));
     this.fCheekPuff = Math.max(0, Math.min(1, p.ParamCheekPuff));
 
+    // Threshold widened 0.3 -> 0.45 so the closed-eye line fades in
+    // earlier during a blink instead of only at near-full closure.
+    this.fClosedFactorL = Math.max(
+      this.fOpenL < 0.45 ? (0.45 - this.fOpenL) / 0.45 : 0,
+      this.fSmileL > 0.76 && this.fOpenL < 0.45 ? (this.fSmileL - 0.76) / 0.24 : 0
+    );
+    this.fClosedFactorR = Math.max(
+      this.fOpenR < 0.45 ? (0.45 - this.fOpenR) / 0.45 : 0,
+      this.fSmileR > 0.76 && this.fOpenR < 0.45 ? (this.fSmileR - 0.76) / 0.24 : 0
+    );
+
     this.fPoutBlend = Math.max(
       0,
       Math.min(1, Math.max((this.fMouthPucker - 0.30) * 2.2, (this.fMouthFunnel - 0.42) * 2.1))
@@ -1436,7 +1423,7 @@ export class Live2DWebGLRenderer {
     this.backHairWarpDy.fill(0);
     const s1 = p.ParamHairBack1 * 19 * ds * 0.8;
     const s2 = p.ParamHairBack2 * 36 * ds * 0.8;
-    const breathSpread = this.fBreath * 5.2 * ds;
+    const breathSpread = this.fBreath * 8.8 * ds;
     for (let c = 0; c < 4; c++) {
       const side = (c - 1.5) / 1.5;
       this.backHairWarpDx[4 + c] = s1 * 0.5;
@@ -1450,7 +1437,7 @@ export class Live2DWebGLRenderer {
     this.skirtWarpDy.fill(0);
     const sway1 = p.ParamSkirtSway * 16;
     const sway2 = p.ParamSkirtSway * 34;
-    const flare = Math.abs(p.ParamSkirtSway) * 15 + this.fBreath * 4.0;
+    const flare = Math.abs(p.ParamSkirtSway) * 15 + this.fBreath * 6.8;
     for (let c = 0; c < 4; c++) {
       const side = (c - 1.5) / 1.5;
       this.skirtWarpDx[4 + c] = sway1 * 0.45 + side * flare * 0.25;
@@ -1494,35 +1481,33 @@ export class Live2DWebGLRenderer {
     let sparkleBoost = 0;
 
     const isLeftPart = part.sideSign >= 0;
-    const eye = isLeftPart ? anchors.eyeL : anchors.eyeR;
-    const [eyeX, eyeY] = eye.center;
-    const eyeOpen = isLeftPart ? openL : openR;
-    const eyeSmile = isLeftPart ? smileL : smileR;
-    const eyeWidthScale = 1 - Math.max(0, -ax * part.sideSign) * 0.10;
-    const aperture = eyeOpen > 1 ? 1 + (eyeOpen - 1) * 0.62
-      : Math.max(0, (eyeOpen - 0.16) / 0.84);
-    // Swap the two ink contours at contact. Blending them together creates
-    // a second line above the lash tips in slow blinks.
-    const lidsTouch = eyeOpen <= 0.2;
-    const visibleEye = Math.max(0, Math.min(1, (eyeOpen - 0.2) / 0.07));
+    const eyeClosedF = isLeftPart ? this.fClosedFactorL : this.fClosedFactorR;
 
     if (role === PartRole.EYE_CLOSED) {
-      opacity = lidsTouch ? (opacity || 1) : 0;
-    } else if (role === PartRole.EYE_LASHES_UPPER) {
-      if (lidsTouch) opacity = 0;
-    } else if (role === PartRole.EYE_STARRY) {
-      opacity = (opacity || 1) * starry * visibleEye;
-    } else if (role === PartRole.EYE_CREASE) {
-      opacity *= 0.3 + Math.min(1, eyeOpen) * 0.7;
+      const closedBase = part.meta.opacity > 0.001 ? part.meta.opacity : 1.0;
+      opacity = closedBase * Math.min(1, eyeClosedF * 1.6);
     } else if (
       role === PartRole.EYE_SCLERA ||
       role === PartRole.EYE_IRIS ||
       role === PartRole.EYE_HIGHLIGHT_MAIN ||
       role === PartRole.EYE_HIGHLIGHT_SUB ||
+      role === PartRole.EYE_LASHES_UPPER ||
       role === PartRole.EYE_LASHES_LOWER ||
       role === PartRole.EYE_GENERIC
     ) {
-      opacity *= visibleEye;
+      const eyeOpenVal = isLeftPart ? openL : openR;
+      // Fade out earlier (threshold 0.22, was 0.16) so no iris/highlight
+      // ghost lingers at the inner corner while the closed line fades in.
+      const closeFade = eyeOpenVal < 0.22 ? Math.max(0, (eyeOpenVal - 0.03) / 0.19) : 1;
+      opacity *= Math.max(0, 1 - eyeClosedF * 1.15) * closeFade;
+    } else if (role === PartRole.EYE_STARRY) {
+      // Support rigs (like Dafeiyu) where eye_*_starry defaults to opacity: 0 in manifest
+      const starryBase = part.meta.opacity > 0.001 ? part.meta.opacity : 1.0;
+      const eyeOpenVal = isLeftPart ? openL : openR;
+      const closeFade = eyeOpenVal < 0.22 ? Math.max(0, (eyeOpenVal - 0.03) / 0.19) : 1;
+      opacity = starryBase * starry * Math.max(0, 1 - eyeClosedF * 1.2) * closeFade;
+    } else if (role === PartRole.EYE_CREASE) {
+      opacity *= Math.max(0.28, 1 - eyeClosedF * 0.7);
     }
 
     if (role === PartRole.MOUTH_CLOSED) {
@@ -1530,11 +1515,11 @@ export class Live2DWebGLRenderer {
     } else if (role === PartRole.MOUTH_POUT) {
       opacity *= this.fOpenAlpha * this.fPoutBlend;
     } else if (role === PartRole.MOUTH_CAVITY || role === PartRole.MOUTH_TONGUE) {
-      opacity *= this.fOpenAlpha * (1 - this.fPoutBlend);
+      opacity *= this.fOpenAlpha * (1 - this.fPoutBlend * 0.96);
     } else if (role === PartRole.MOUTH_TEETH) {
       opacity *=
         this.fOpenAlpha *
-        (1 - this.fPoutBlend) *
+        (1 - this.fPoutBlend * 0.96) *
         Math.max(0.18, 1 - mouthPucker * 0.65 - mouthFunnel * 0.35);
     } else if (role === PartRole.MOUTH_GENERIC) {
       opacity *= Math.max(0.15, this.fOpenAlpha);
@@ -1640,7 +1625,7 @@ export class Live2DWebGLRenderer {
             const chestBell = Math.sin(
               Math.min(1, Math.max(0, (by0 - this.fNeckCollarY) / 240)) * Math.PI
             );
-            x += (u - 0.5) * chestBell * breath * 4.8;
+            x += (u - 0.5) * chestBell * breath * 7.6;
             this.evalBodyPointInPlace(x, y, 1.0, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -1654,7 +1639,7 @@ export class Live2DWebGLRenderer {
             y = this.tmpY;
           } else {
             const chestBell = Math.sin(Math.min(1, Math.max(0, v)) * Math.PI);
-            x += (u - 0.5) * chestBell * breath * 3.8;
+            x += (u - 0.5) * chestBell * breath * 6.0;
             this.evalBodyPointInPlace(x, y, 1.0, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -1663,7 +1648,7 @@ export class Live2DWebGLRenderer {
         }
         case PartRole.JACKET_TORSO: {
           const lapelSpread =
-            (u - 0.5) * (breath * 7.8 + Math.abs(bx) * 3.5) * (0.35 + v * 0.65);
+            (u - 0.5) * (breath * 11.5 + Math.abs(bx) * 3.5) * (0.35 + v * 0.65);
           const hemFloat = p.ParamSkirtSway * 7.0 * v * Math.sqrt(v);
           x += lapelSpread + hemFloat;
           this.evalBodyPointInPlace(x, y, 1.1, true);
@@ -1918,12 +1903,13 @@ export class Live2DWebGLRenderer {
           y = finRootY + (y - finRootY) * squash;
           this.rotate2DInPlace(x, y, finRootX, finRootY, perk);
           if (role === PartRole.HEAD_FIN) {
-            // The base follows the cheek. Only the outer fin lags as the
-            // head turns, so the attachment stays seated at the temple.
-            const finFlex = Math.min(1, Math.abs(bx0 - finRootX) / b.w);
+            // Whale fin ears sit at the sides of the head like ears: on yaw
+            // the far fin foreshortens (tucks) and the near fin opens up,
+            // with negative parallax so they lag behind the face turn.
+            // (Cat ears keep the old stretch — they sit on top of the head.)
             x = finRootX + (this.tmpX - finRootX) * Math.max(0.58, 1 + ax * sideSign * 0.24);
             y = this.tmpY;
-            this.applyHeadTransformInPlace(x, y, 0.42 - 0.66 * finFlex, 0.36 - 0.4 * finFlex, 0.055);
+            this.applyHeadTransformInPlace(x, y, -0.3, -0.08, 0.05);
           } else {
             x = finRootX + (this.tmpX - finRootX) * (1 + ax * sideSign * 0.09);
             y = this.tmpY;
@@ -1989,61 +1975,150 @@ export class Live2DWebGLRenderer {
           y = this.tmpY;
           break;
         }
-        case PartRole.EYE_SCLERA:
-        case PartRole.EYE_LASHES_UPPER:
-        case PartRole.EYE_LASHES_LOWER:
-        case PartRole.EYE_CLOSED:
-        case PartRole.EYE_CREASE:
-        case PartRole.EYE_GENERIC: {
-          // Use sheet-space coordinates for the opening and both lash lines.
-          // Independent UVs would detach the lower lashes during a blink.
-          const dx = Math.min(1, Math.abs(x - eyeX) / (23 * eye.scaleX));
-          const arch = 1 - dx * dx;
-          const seam = eyeY + eye.scaleY * (5 + (1.6 - 8.6 * eyeSmile) * arch);
-          const upper = eyeY + eye.scaleY * (-2 - 12 * arch);
-          if (role === PartRole.EYE_CLOSED) {
-            y += (1 - eyeSmile) * 8.6 * eye.scaleY * arch;
-          } else if (role === PartRole.EYE_CREASE) {
-            y += (seam - upper) * (1 - aperture) * 0.64 - eyeSmile * eye.scaleY;
-          } else {
-            const lift = Math.max(0, Math.min(1, (y - eyeY) / (14 * eye.scaleY)));
-            y -= eyeSmile * 4.2 * eye.scaleY * arch * lift;
-            // Preserve the thickness of the ink above the upper eyelid.
-            const thickness = role === PartRole.EYE_LASHES_UPPER
-              ? Math.max(0, upper - y) * 0.8 : 0;
-            y = seam + (y - seam) * aperture - thickness * (1 - aperture);
-            if (role === PartRole.EYE_LASHES_UPPER) {
-              const wing = Math.pow(isLeftPart ? u : 1 - u, 2.2);
-              y += p.ParamLashWiggle * 1.8 * eye.scaleY * wing;
-            }
+        case PartRole.EYE_SCLERA: {
+          const open = isLeftPart ? openL : openR;
+          const smile = isLeftPart ? smileL : smileR;
+          const eyeCy = b.y + b.h * 0.58;
+          // Starry keeps the eyes wide: the lid never closes below 92% while
+          // sparkles are on, regardless of the eye-open parameter.
+          const openEff = Math.max(open, starry * 0.92);
+          const lidScaleY = 0.05 + Math.max(0.04, openEff) * 0.95;
+          y = eyeCy + (y - eyeCy) * lidScaleY;
+          if (smile > 0.01 && v > 0.50) {
+            const arch = evalBezierPath1D(u, 0, 1.0, 1.0, 0);
+            y -= smile * 4.2 * ds * arch * ((v - 0.50) / 0.50);
           }
-          x = eyeX + (x - eyeX) * eyeWidthScale;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
           this.applyHeadTransformInPlace(x, y, 0.72, 0.68, 0.05);
           x = this.tmpX;
           y = this.tmpY;
           break;
         }
-        case PartRole.EYE_IRIS:
-        case PartRole.EYE_HIGHLIGHT_MAIN:
-        case PartRole.EYE_HIGHLIGHT_SUB:
-        case PartRole.EYE_STARRY: {
-          // Carry the entire lens with one gaze vector and one foreshortening
-          // centre. Only the glints have a small extra inertial displacement.
-          if (role === PartRole.EYE_STARRY) {
-            const twinkle = 0.62 + 0.08 * Math.sin(timeSec * 5.2 + (isLeftPart ? 0.8 : 0));
-            const angle = Math.sin(timeSec * 2.4 + (isLeftPart ? 0.5 : 0)) * 0.07;
-            this.rotate2DInPlace(x, y, eyeX, eyeY, angle);
-            x = eyeX + (this.tmpX - eyeX) * twinkle;
-            y = eyeY + (this.tmpY - eyeY) * twinkle;
-          }
-          const inertia = role === PartRole.EYE_HIGHLIGHT_MAIN ? 1.8
-            : role === PartRole.EYE_HIGHLIGHT_SUB ? 0.4 : 1;
-          const gazeX = (p.ParamEyeBallX * 6.8 + p.ParamEyeJellyX * inertia) * eye.scaleX;
-          const gazeY = (-p.ParamEyeBallY * 4.6 + p.ParamEyeJellyY * inertia) * eye.scaleY;
-          const squash = (p.ParamEyeJellyX - p.ParamEyeJellyY) * 0.024;
-          x = eyeX + ((x - eyeX) * (1 + squash) + gazeX) * eyeWidthScale;
-          y = eyeY + (y - eyeY) * (1 - squash) + gazeY;
+        case PartRole.EYE_IRIS: {
+          const open = isLeftPart ? openL : openR;
+          const gazeX = (p.ParamEyeBallX * 9.5 + p.ParamEyeJellyX * 1.2) * ds;
+          const gazeY = (-p.ParamEyeBallY * 6.5 + p.ParamEyeJellyY * 1.0) * ds;
+          const pupilScale = open > 1.02 ? 1 - (open - 1.02) * 0.20 : 1.0;
+          const jellySquashX = 1 + p.ParamEyeJellyX * 0.038 - p.ParamEyeJellyY * 0.028;
+          const jellySquashY = 1 - p.ParamEyeJellyX * 0.028 + p.ParamEyeJellyY * 0.042;
+          x = boxCx + (x - boxCx) * pupilScale * jellySquashX + gazeX;
+          y = boxCy + (y - boxCy) * pupilScale * jellySquashY + gazeY;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.09);
           this.applyHeadTransformInPlace(x, y, 0.74, 0.69, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_HIGHLIGHT_MAIN: {
+          const open = isLeftPart ? openL : openR;
+          const gazeX = (p.ParamEyeBallX * 10.0 + p.ParamEyeJellyX * 3.6) * ds;
+          const gazeY = (-p.ParamEyeBallY * 6.8 + p.ParamEyeJellyY * 3.0) * ds;
+          const blinkSquishY = 0.68 + Math.min(1, open) * 0.32;
+          const blinkSpreadX = 1 + (1 - Math.min(1, open)) * 0.18;
+          x = boxCx + (x - boxCx) * blinkSpreadX + gazeX;
+          y = boxCy + (y - boxCy) * blinkSquishY + gazeY;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.09);
+          this.applyHeadTransformInPlace(x, y, 0.76, 0.70, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_HIGHLIGHT_SUB: {
+          x += (p.ParamEyeBallX * 9.0 - p.ParamEyeJellyX * 1.8) * ds;
+          y += (-p.ParamEyeBallY * 6.0 + p.ParamEyeJellyY * 2.2) * ds;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.09);
+          this.applyHeadTransformInPlace(x, y, 0.75, 0.70, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_STARRY: {
+          const twinkle = 0.62 + 0.08 * Math.sin(timeSec * 5.2 + (isLeftPart ? 0.8 : 0));
+          const starRot = Math.sin(timeSec * 2.4 + (isLeftPart ? 0.5 : 0)) * 0.07;
+          const gazeX = (p.ParamEyeBallX * 9.6 + p.ParamEyeJellyX * 3.0) * ds;
+          const gazeY = (-p.ParamEyeBallY * 6.5 + p.ParamEyeJellyY * 2.6) * ds;
+          x = boxCx + (x - boxCx) * twinkle;
+          y = boxCy + (y - boxCy) * twinkle;
+          this.rotate2DInPlace(x, y, boxCx, boxCy, starRot);
+          x = this.tmpX + gazeX;
+          y = this.tmpY + gazeY;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.09);
+          this.applyHeadTransformInPlace(x, y, 0.76, 0.70, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_LASHES_UPPER: {
+          const open = isLeftPart ? openL : openR;
+          const smile = isLeftPart ? smileL : smileR;
+          const openEff = Math.max(open, starry * 0.92);
+          const closeAmt = Math.max(0, 1 - openEff);
+          const wideAmt = Math.max(0, openEff - 1);
+          const dropCurve = evalBezierPath1D(u, 0.55, 1.12, 1.12, 0.55);
+          y += (closeAmt * 18.0 - wideAmt * 4.5) * ds * dropCurve;
+          if (smile > 0.01) {
+            const smileArc = evalBezierPath1D(u, 0.15, -0.45, -0.45, 0.15);
+            y += smile * 3.2 * ds * smileArc;
+          }
+          const wingWeight = isLeftPart ? Math.pow(u, 2.2) : Math.pow(1 - u, 2.2);
+          y += p.ParamLashWiggle * 3.0 * ds * wingWeight;
+          x += p.ParamLashWiggle * 1.1 * ds * wingWeight * (isLeftPart ? 1 : -1);
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
+          this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_LASHES_LOWER: {
+          const smile = isLeftPart ? smileL : smileR;
+          const arch = evalBezierPath1D(u, 0.1, 1.0, 1.0, 0.1);
+          y -= smile * 4.2 * ds * arch;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
+          this.applyHeadTransformInPlace(x, y, 0.72, 0.68, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_CREASE: {
+          const open = isLeftPart ? openL : openR;
+          const smile = isLeftPart ? smileL : smileR;
+          const openEff = Math.max(open, starry * 0.92);
+          const closeAmt = Math.max(0, 1 - openEff);
+          const wideAmt = Math.max(0, openEff - 1);
+          const curve = evalBezierPath1D(u, 0.5, 1.08, 1.08, 0.5);
+          y += (closeAmt * 11.0 - wideAmt * 5.0 - smile * 1.8) * ds * curve;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
+          this.applyHeadTransformInPlace(x, y, 0.74, 0.70, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_CLOSED: {
+          const smile = isLeftPart ? smileL : smileR;
+          const arch = evalBezierPath1D(u, 0.1, 1.1, 1.1, 0.1);
+          y += (0.55 - smile) * 6.0 * ds * arch;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
+          this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
+        case PartRole.EYE_GENERIC: {
+          const open = isLeftPart ? openL : openR;
+          const lidScaleY = 0.25 + Math.max(0.05, open) * 0.75;
+          y = boxCy + (y - boxCy) * lidScaleY;
+          const sideSign = isLeftPart ? 1 : -1;
+          x = boxCx + (x - boxCx) * (1 - Math.max(0, -ax * sideSign) * 0.10);
+          this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05);
           x = this.tmpX;
           y = this.tmpY;
           break;
