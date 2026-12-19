@@ -42,7 +42,7 @@ const DEFAULT_PHYSICS: PhysicsConfig = {
   breathSpeed: 1.0,
   breathAmp: 1.0,
   autoBlink: true,
-  blinkInterval: 3.4,
+  blinkInterval: 2.9,
   ledPulse: true,
 };
 
@@ -635,8 +635,7 @@ export function PetApp() {
 
     const frame = (now: number) => {
       rafId = requestAnimationFrame(frame);
-      const elapsed = Math.max(0, (now - lastTime) / 1000);
-      const dt = Math.min(elapsed, 0.05);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
       if (targetParamsRef.current) {
@@ -671,7 +670,7 @@ export function PetApp() {
           faceApplied = true;
           Object.assign(working, tracked);
         }
-        telemetryAccum += elapsed;
+        telemetryAccum += dt;
         if (telemetryAccum >= 0.066) {
           telemetryAccum = 0;
           socketRef.current?.send({ type: 'pet:telemetry', telemetry: tel });
@@ -762,7 +761,7 @@ export function PetApp() {
       }
 
       const finalParams = physicsRef.current.update(
-        elapsed,
+        dt,
         working,
         physicsConfigRef.current,
         allowAutoBlink
