@@ -10,19 +10,19 @@ const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SRC_DIR = process.env.MUSE_SRC_DIR || path.join(REPO_ROOT, 'assets-src', 'muse');
 const TARGET_DIR = path.join(REPO_ROOT, 'public', 'characters', 'muse');
 const W = 864, H = 1152;
-// All six sheets share the same landmarks. The canvas includes space for the
+// All source sheets share the same landmarks. The canvas includes space for the
 // tail on the right, so neither the face nor the dress is centred on W/2.
 const AXIS = 405;
 const headPivot = [AXIS, 426], neckPivot = [AXIS, 462];
-const eyeRCenter = [339, 353], eyeLCenter = [471, 353];
-const browPivotR = [339, 277], browPivotL = [471, 277];
+const eyeRCenter = [342, 347], eyeLCenter = [468, 347];
+const browPivotR = [339, 292], browPivotL = [471, 292];
 const mouthY = 400, mouthCenter = [AXIS, mouthY];
 const sheets = [
   'master_front.png', 'sheet1_clean_body.png', 'sheet2_back_hair_tail.png',
-  'sheet3_front_hair_fins.png', 'expr_happy_open.png', 'expr_pout_starry.png',
+  'sheet3_front_hair_fins.png', 'expr_happy_open.png',
 ];
 assertSourcesExist(SRC_DIR, sheets);
-const [master, base, rear, front, happy, pout] = sheets.map(name => {
+const [master, base, rear, front, happy] = sheets.map(name => {
   const source = loadRequiredPng(SRC_DIR, name, W, H);
   const { data } = chromaKeyGreen(source);
   softenMatte(source.data, data);
@@ -258,122 +258,170 @@ function sleeve(mirror) {
 }
 const armR = sleeve(false), armL = sleeve(true);
 
-// Draw the featureless skin all the way under the fringe. The painted
-// contour follows the original chin, including the warm bounce light.
+// Facial features can be zoomed well beyond the source sheet. Repaint the
+// cropped paths at 3x density for WebGL, retaining model-space rig bounds.
+function feature(draw, mirror = false) {
+  const png = layer(draw, mirror);
+  png.renderTexture = ({ x, y, w, h }) => {
+    const scale = 3;
+    if (w * scale > W || h * scale > H) throw new Error('Feature exceeds scratch canvas');
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(-x, -y);
+    if (mirror) {
+      ctx.translate(AXIS * 2, 0);
+      ctx.scale(-1, 1);
+    }
+    draw();
+    ctx.restore();
+    return ctx.getImageData(0, 0, w * scale, h * scale);
+  };
+  return png;
+}
+
 const faceBase = layer(() => {
-  const jaw = 'M405 160 C603 160 580 342 505 409 C473 456 337 456 305 409 C230 342 207 160 405 160Z';
+  const jaw = 'M405 160 C566 160 555 356 506 408 C478 437 427 445 405 445 C383 445 332 437 304 408 C255 356 244 160 405 160Z';
   ctx.save();
   ctx.clip(new Path2D(jaw));
-  ctx.translate(405, 307);
-  ctx.scale(1.14, 1);
-  oval(0, 0, 184, 184, ramp(ctx.createRadialGradient(0, 0, 84, 0, 0, 138),
-    ['#ffede4','#ffebe4','#fce7e1','#fbe4dc','#f6d8cf','#cb9187']));
+  fill(jaw, vertical(230, 446, '#f2cec0', '#ffe5d6', '#ffebdf', '#ffefe6', '#fee0d4'));
+  ctx.save();
+  ctx.translate(405, 314);
+  ctx.scale(1.15, 1);
+  oval(0, 0, 190, 190, ramp(ctx.createRadialGradient(0, 0, 107, 0, 0, 134),
+    ['#b2575300','#c15b5504','#d1665911','#c0615522','#9e494665']));
   ctx.restore();
-  line(jaw, '#854f54', 1.2);
-  for (const x of [329, 481]) {
-    glow(x, 385, 52, 34, '#ff797689');
-    glow(x, 391, 36, 21, '#ff9a9238');
+  for (const x of [328, 482]) {
+    glow(x, 380, 57, 30, '#f9726d64');
+    glow(x, 383, 36, 15, '#f989853d');
     for (let i = -3; i <= 3; i++) {
-      const u = x + 4.7 * i;
-      line('M' + u + ' 393 l4 -8', '#da65653d', 0.9);
+      const u = x + 4.4 * i;
+      line('M' + u + ' ' + (390 - Math.abs(i)) + ' l4 -7', '#d25b552a', 0.85);
     }
-    oval(x - 10, 381, 3, 1, '#fff9f1d0');
+    oval(x - 9, 379, 3.1, 1.1, '#fff9f1dd');
+    oval(x - 3, 378, 1.2, 0.8, '#fff9f1a0');
   }
+  ctx.restore();
+  line(jaw, '#975551', 1.05);
 });
-const nose = layer(() => {
-  glow(403, 375, 12, 10, '#e4827077');
-  oval(403, 377, 0.9, 1.5, '#c46a60');
-  oval(406, 373, 1.6, 1.1, '#fff');
+const nose = feature(() => {
+  glow(404, 373, 10, 7, '#eb856855');
+  fill('M402 374 Q404 376 407 375 Q403 378 402 374Z', '#c977668c');
+  oval(406, 371.5, 1.9, 1.05, '#fff9ed');
 });
 
-// Author lids once on the viewer's left and reflect about the face axis.
-// A full iris disc permits gaze in both axes behind the animated stencil.
+// The lids mirror across the nose, while reflections on both eyes face
+// the same window. Keep the full iris behind the moving sclera stencil.
 function makeEye(mirror) {
-  const part = draw => layer(draw, mirror);
+  const part = draw => feature(draw, mirror);
+  const [cx, cy] = mirror ? eyeLCenter : eyeRCenter;
+  const lens = draw => feature(() => {
+    ctx.translate(cx, cy);
+    draw();
+  });
   const sclera = part(() => {
-    fill('M298 349 C309 327 361 323 375 348 Q380 359 374 368 Q345 367 320 375 Q302 371 298 349Z',
-      vertical(330, 372, '#9e818c', '#e9dada', '#fff9f4', '#fffdf9'));
+    fill('M302 344 C310 316 363 310 376 341 C380 352 372 365 362 369 C340 377 310 373 304 357Z',
+      vertical(323, 373, '#866379', '#c6acb6', '#f5e4e2', '#fffbf6', '#fff9f5'));
   });
-  const iris = part(() => {
-    oval(339, 353, 26, 30, vertical(325, 381, '#111229','#142861','#2056ad','#70c7ff','#c2f6ff'));
-    ctx.save();
-    ctx.clip(new Path2D('M315 354 A24 28 0 1 0 363 354 A24 28 0 1 0 315 354'));
-    for (let i = 0; i < 43; i++) {
-      const t = i * 2.4, r = 13 + i % 10;
-      oval(339 + Math.cos(t) * r, 353 + Math.sin(t) * r, 1 + i % 3, 1 + i % 4, '#8cdeff24');
+  const iris = lens(() => {
+    oval(0, 0, 30, 33, vertical(-31, 31, '#161329','#161631','#23336d','#3076ae','#499fbd'));
+    ctx.beginPath();
+    ctx.ellipse(0, -0.5, 28, 31, 0, 0, Math.PI * 2);
+    ctx.clip();
+    fill('M-30 -34 H30 V34 H-30Z', vertical(-26, 30,
+      '#100d29', '#18173c', '#233471', '#315ec4', '#42b8ed', '#a6f5fc'));
+    glow(-14, 1, 21, 16, '#7d75f07a');
+    glow(1, 21, 26, 15, '#79f4ffda');
+
+    // Irregular translucent rays follow the curvature of the lower iris.
+    for (let i = 0; i < 31; i++) {
+      const t = -0.18 + i * 0.117;
+      const u = Math.cos(t), v = Math.sin(t);
+      const r = 13 + 4 * Math.sin(i * 1.7);
+      const length = 22 + (i * 5) % 9;
+      line('M' + r*u + ' ' + r*v + ' L' + length*u + ' ' + length*v,
+        i % 3 ? '#9cfbff26' : '#273d9826', 0.45 + (i % 4) * 0.4);
     }
-    glow(339, 371, 29, 18, '#8fe6ff');
-    oval(339, 350, 5.5, 9, '#152c6c');
-    oval(339, 353, 3.6, 5, '#4288e7');
-    glow(339, 333, 34, 20, '#070729c9');
-    ctx.restore();
+    oval(0, -1, 12.2, 16.7, vertical(-18, 14, '#131336','#182056','#253b87','#437cce'));
+    oval(0, -2, 9.3, 13.9, vertical(-14, 10, '#0b0d24','#111437','#1c3474'));
+    glow(0, 10, 8, 5, '#6193f599');
+    glow(0, -19, 39, 21, '#0b0929d9');
+    fill('M-26 -5 Q-9 -17 26 -11 Q13 -17 -4 -16 Q-18 -14 -26 -5Z', '#857ced40');
+    line('M-23 10 Q-21 16 -16 18 M18 15 Q22 11 23 6', '#b4eaff88', 1.25);
   });
-  const glowLayer = part(() => {
-    glow(341, 369, 19, 11, '#fcffffdf');
-    for (const [x,y,r] of [[332,365,3],[351,363,2],[324,358,1],[353,358,1.4],[336,369,2]]) {
-      oval(x, y, r, r, '#c6f9ff9b');
+  const glowLayer = lens(() => {
+    glow(2, 21, 18, 8, '#bdfbffad');
+    fill('M-14 17 Q-2 24 13 17 Q3 26 -14 17Z', '#cfffffbf');
+    for (const [x,y,r] of [[-16,13,1.5],[10,15,1.1],[-8,19,1],[5,18,1.35]]) {
+      oval(x, y, r, r, '#ccffffb8');
     }
   });
-  const hlMain = part(() => {
-    glow(347, 342, 10, 8, '#94cdffb9');
-    oval(347, 342, 4.4, 3.2, '#fff');
-    oval(341, 346, 1.7, 1.5, '#f7ffff');
+  const hlMain = lens(() => {
+    glow(-11, -10, 12, 10, '#a8d0ff9f');
+    oval(-11, -10, 5.3, 4.3, '#fff');
+    oval(-4, -5.5, 1.9, 1.75, '#faffff');
   });
-  const hlSub = part(() => {
-    oval(317, 360, 4.5, 1.9, '#ffffffef');
-    oval(355, 363, 1.45, 1.5, '#fff');
+  const hlSub = lens(() => {
+    oval(19, 10, 2.8, 2.2, '#fff7e9');
+    oval(14, 14, 1.3, 1.1, '#fff');
+    fill('M-28 4 Q-24 0 -19 2 Q-23 5 -28 4Z', '#eefbffdb');
   });
-  const starry = part(() => {
-    glow(339, 352, 25, 24, '#f0d1ff');
-    fill('M339 331 Q342 350 357 352 Q342 354 339 373 Q336 354 321 352 Q336 350 339 331Z', '#fffdeb');
-    fill('M354 356 Q355 362 360 363 Q355 364 354 370 Q353 364 348 363 Q353 362 354 356Z', '#fff');
+  const starry = lens(() => {
+    glow(0, 0, 29, 29, '#d6ccff');
+    fill('M0 -30 Q3 -4 24 0 Q3 3 0 29 Q-3 3 -24 0 Q-3 -4 0 -30Z', '#fffde9');
+    fill('M19 -23 Q20 -16 26 -15 Q20 -14 19 -7 Q18 -14 12 -15 Q18 -16 19 -23Z', '#ffecd2');
   });
   const lashesUpper = part(() => {
-    const ink = ramp(ctx.createLinearGradient(287, 0, 380, 0), ['#9f4842','#381f30','#15142b','#131736','#693836']);
-    fill(`M303 366 Q297 361 295 351 L285 342 Q296 344 300 339 L291 332
-      Q299 336 306 335 Q316 328 334 327 Q351 323 366 332 Q376 338 377 349
-      C360 325 317 336 302 353 Q300 358 303 366Z`, ink);
-    fill('M315 336 Q308 333 305 324 Q314 333 327 332 M340 330 Q331 326 329 318 Q337 327 348 328', ink);
-    line('M317 333 Q335 326 352 329', '#41519388', 1.6);
-    line('M310 335 Q305 336 298 331', '#4a2834', 1.2);
-    line('M313 334 Q304 333 301 328', '#4a2834', 0.9);
+    const ink = ramp(ctx.createLinearGradient(290, 0, 379, 0),
+      ['#904946','#3c2032','#21172c','#19182f','#653538']);
+    fill(`M306 359 Q301 356 298 345 Q292 343 287 335 Q297 340 303 333
+      C322 309 367 306 377 342 C362 313 316 323 305 346 Q302 351 306 359Z`, ink);
+    fill(`M301 340 Q293 336 291 330 Q298 336 310 330
+      M310 331 Q302 326 301 319 Q306 326 323 324
+      M323 323 Q316 319 315 312 Q320 319 335 318Z`, ink);
+    fill('M311 330 Q335 311 358 321 Q337 317 311 330Z', '#5661aa80');
+    line('M302 334 Q295 330 295 325 M314 325 Q308 322 307 318', '#613243', 1);
+    line('M310 331 L313 329 M320 325 L325 323', '#ba8c9c78', 1.2);
   });
   const lashesLower = part(() => {
-    line('M306 367 Q310 374 321 375 Q350 367 373 368', '#b6625b99', 1);
-    line('M312 373 L307 374 M316 375 L313 377', '#a45450a6', 1.1);
+    fill('M304 356 C311 371 332 378 363 368 Q337 379 315 369 Q306 364 304 356Z', '#ad53538c');
+    line('M308 363 Q311 369 318 370 M314 368 L309 369 M319 370 L316 372', '#984b4eac', 1.1);
   });
   const crease = part(() => {
-    line('M316 325 Q354 310 372 330', '#bb554e8a', 1.8);
-    line('M344 308 Q359 306 369 313', '#e48d7873', 1.3);
+    fill('M315 314 Q353 297 370 321 Q350 302 315 314Z', '#c66f628c');
+    line('M340 303 Q354 302 361 307', '#da80634f', 1);
   });
   const closed = part(() => {
-    fill('M293 361 Q335 321 372 353 Q337 340 304 365Z', '#281c35');
-    cut(pout, 'M294 358 Q331 323 367 352 Q335 343 305 366Z', 0, 2);
-    fill('M309 357 Q297 357 287 348 Q297 353 314 349 M326 347 Q316 345 310 337 Q318 342 333 343', '#312345');
+    fill(`M293 354 Q299 357 306 351 C327 330 361 333 375 355
+      Q341 334 308 361 Q300 362 293 354Z`, vertical(337, 363, '#17172d','#312135','#864348'));
+    fill('M313 354 Q302 353 297 344 Q305 349 319 347 M326 344 Q318 344 314 335 Q321 341 334 340', '#362037');
+    fill('M317 347 Q337 334 357 343 Q337 339 317 347Z', '#52508f9e');
   });
-  const brow = part(() => fill('M302 291 Q338 261 372 278 Q342 269 302 291Z', '#27365e'));
+  const brow = part(() => fill('M307 301 Q336 281 368 292 Q370 294 367 294.5 Q339 287 307 301Z',
+    ramp(ctx.createLinearGradient(307, 0, 370, 0), ['#925d60','#44314b','#383350'])));
   return { sclera, iris, glow: glowLayer, hlSub, hlMain, lashesLower, lashesUpper, crease, starry, closed, brow };
 }
 const eyeR = makeEye(false), eyeL = makeEye(true);
 
-
-const mouthClosed = layer(() => {
-  line('M387 398 Q394 403 402 400 Q405 399 408 400 Q416 403 423 398', '#c85a58', 2.1);
-  oval(388, 399, 1.5, 1.3, '#903d43');
-  oval(422, 399, 1.5, 1.3, '#903d43');
+const mouthClosed = feature(() => {
+  glow(405, 400, 18, 4, '#ed8d862e');
+  fill('M385 397 Q405 403 425 397 Q405 407 385 397Z',
+    ramp(ctx.createLinearGradient(384, 0, 426, 0), ['#9d4345','#de796b','#a04545']));
+  line('M386 397.2 L389 398.4 M424 397.2 L421 398.4', '#9c4848', 1.4);
+  oval(405, 403.2, 3.2, 0.72, '#fff9f1');
 });
 const lip = 'M378 394 C383 388 427 388 432 394 C439 411 423 431 405 431 C387 431 371 411 378 394Z';
 const openMouth = {
-  cavity: layer(() => fill(lip, vertical(391, 431, '#491721','#943439','#fc968b'))),
-  tongue: layer(() => {
+  cavity: feature(() => fill(lip, vertical(391, 431, '#491721','#943439','#fc968b'))),
+  tongue: feature(() => {
     oval(405, 421, 22, 15, '#db6261');
     oval(405, 424, 20, 13, '#fe9695');
     glow(400, 417, 9, 4, '#ffcfbe90');
   }),
   teeth: layer(() => cut(happy, 'M385 389 Q405 387 425 389 Q422 398 405 397 Q389 398 385 389Z', -1, 2)),
-  lipOpen: layer(() => line(lip, vertical(390, 430, '#672431','#c2605f'), 1.8)),
+  lipOpen: feature(() => line(lip, vertical(390, 430, '#672431','#c2605f'), 1.8)),
 };
-const mouthPout = layer(() => {
+const mouthPout = feature(() => {
   oval(405, 403, 10, 10, '#a34142');
   oval(405, 404, 9, 9, vertical(395, 413, '#843836','#ed8181','#ffc3b7'));
   oval(405, 397, 3.5, 1, '#fff7ed');
@@ -383,9 +431,29 @@ const mouthPout = layer(() => {
 // underlap at the crown, fin roots and temples for the pendulum motion.
 const headFinR = layer(() => cut(front, 'M120 369 L242 333 Q237 396 259 415 L255 438 H120Z'));
 const headFinL = layer(() => cut(front, 'M552 330 L700 347 V443 H552Z'));
-const hairSideR = layer(() => cut(front, `M245 243 Q311 197 337 245 L311 284 L337 350
- L396 450 V660 H251 L259 411 Q237 397 242 335 L205 355Z`));
-const hairSideL = layer(() => cut(front, `M483 229 L566 266 L595 329 L552 328 L550 441
+// Feather the keyed edge where hair passes in front of the eyes. Keep
+// interior brushwork sharp and leave the long locks below the jaw alone.
+function fringe(draw) {
+  const part = layer(draw);
+  const soft = createCanvas(W, H).getContext('2d');
+  soft.filter = 'blur(0.8px)';
+  soft.drawImage(canvas, 0, 0);
+  const edges = soft.getImageData(0, 0, W, H).data;
+  for (let y = 205; y < 446; y++) {
+    for (let x = 262; x < 548; x++) {
+      const i = (y * W + x) * 4;
+      if (edges[i + 3] > 247 || edges[i + 3] < 3) continue;
+      // Keep a crisp silhouette while rounding stepped edge pixels.
+      const alpha = Math.round((part.data[i + 3] + 2 * edges[i + 3]) / 3);
+      part.data.set(edges.subarray(i, i + 3), i);
+      part.data[i + 3] = alpha;
+    }
+  }
+  return part;
+}
+const hairSideR = fringe(() => cut(front, `M245 243 Q311 197 337 245 L311 284 L337 350
+ L340 440 L396 453 V660 H251 L259 411 Q237 397 242 335 L205 355Z`));
+const hairSideL = fringe(() => cut(front, `M483 229 L566 266 L595 329 L552 328 L550 441
  L540 642 H419 L443 395 L505 317Z`));
 const maidHeaddress = layer(() => {
   cut(front, `M190 170 L286 109 L309 106 L322 77 H380 L402 107 L418 94 L425 75 H562
@@ -396,10 +464,10 @@ const maidHeaddress = layer(() => {
 });
 const bowHeadR = layer(() => cut(front, 'M225 269 L246 223 L247 247 L235 277Z'));
 const bowHeadL = layer(() => cut(front, 'M537 214 L554 204 L562 231 L551 229 L576 265 L563 278Z'));
-const hairBangs = layer(() => cut(front, `M222 288 Q254 246 297 173 Q355 115 393 122
+const hairBangs = fringe(() => cut(front, `M222 288 Q254 246 297 173 Q355 115 393 122
  L402 132 Q415 107 480 151 Q536 191 566 283 L607 330 L558 327
  L545 277 L523 345 L450 305 L448 361 H339 L326 340 L302 299
- L290 316 L274 316 L258 278 L230 331 L203 328Z`));
+ Q294 308 287 311 Q280 305 258 278 L230 331 L203 328Z`));
 const ahoge = layer(() => cut(front, 'M280 117 V16 H426 L416 92 L405 137 L397 94 L346 64Z'));
 // ---------- write pack ----------
 
@@ -427,8 +495,8 @@ function regEye(side, eye, c) {
   reg({ id: `eye_${side}_sclera`, name: `${side} Sclera`, nameZh: `${side === 'R' ? '右' : '左'}眼眼白（蒙版）`, group: 'face', png: eye.sclera, pivotPx: c, meshCols: 12, meshRows: 6 });
   reg({ id: `eye_${side}_iris`, name: `${side} Iris`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜（鳞光）`, group: 'face', png: eye.iris, pivotPx: c, meshCols: 10, meshRows: 10, clipBy: `eye_${side}_sclera` });
   reg({ id: `eye_${side}_iris_glow`, name: `${side} Iris Glow`, nameZh: `${side === 'R' ? '右' : '左'}眼虹膜辉光`, group: 'face', png: eye.glow, pivotPx: [c[0], c[1] + 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + (side === 'R' ? 4 : -4), c[1] + 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
-  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - (side === 'R' ? 4 : -4), c[1] - 4], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_sub`, name: `${side} Sub Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼次高光`, group: 'face', png: eye.hlSub, pivotPx: [c[0] + 19, c[1] + 10], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
+  reg({ id: `eye_${side}_highlight_main`, name: `${side} Main Highlight`, nameZh: `${side === 'R' ? '右' : '左'}眼主高光`, group: 'face', png: eye.hlMain, pivotPx: [c[0] - 11, c[1] - 10], meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera` });
   reg({ id: `eye_${side}_starry`, name: `${side} Starry`, nameZh: `${side === 'R' ? '右' : '左'}眼星芒`, group: 'face', png: eye.starry, pivotPx: c, meshCols: 6, meshRows: 6, clipBy: `eye_${side}_sclera`, ...noSanity });
   reg({ id: `eye_${side}_lashes_lower`, name: `${side} Lower Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼下睫毛`, group: 'face', png: eye.lashesLower, pivotPx: [c[0], c[1] + 10], meshCols: 10, meshRows: 3 });
   reg({ id: `eye_${side}_lashes_upper`, name: `${side} Upper Lashes`, nameZh: `${side === 'R' ? '右' : '左'}眼上睫毛`, group: 'face', png: eye.lashesUpper, pivotPx: [c[0], c[1] - 8], meshCols: 12, meshRows: 5 });
@@ -456,12 +524,12 @@ reg({ id: 'bow_head_L', name: 'Left Headdress Bow', nameZh: '左头饰蝴蝶结'
 reg({ id: 'bow_head_R', name: 'Right Headdress Bow', nameZh: '右头饰蝴蝶结', group: 'accessory', png: bowHeadR, pivotPx: [246, 222], meshCols: 6, meshRows: 6 });
 
 const avatar = new PNG({ width: 550, height: 550 });
-avatar.data.set(master.getContext('2d').getImageData(130, 10, 550, 550).data);
+PNG.bitblt(writer.compositePng, avatar, 130, 10, 550, 550, 0, 0);
 writer.writeAvatar(avatar);
 
 const rig = writer.commit({
   modelName: 'muse-whale-maid-nb3',
-  version: '1.2.0',
+  version: '1.3.0',
   deformScale: 1.65,
   headPivot, neckPivot, eyeLCenter, eyeRCenter, mouthCenter,
 }, path.join(SRC_DIR, 'composite-check.png'));

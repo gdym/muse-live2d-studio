@@ -160,6 +160,12 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
     const y1 = Math.min(height - 1, maxY + pad);
     const cw = Math.max(2, x1 - x0 + 1);
     const ch = Math.max(2, y1 - y0 + 1);
+    const bounds = { x: x0, y: y0, w: cw, h: ch };
+    if (png.renderTexture) {
+      const texture = png.renderTexture(bounds);
+      fs.writeFileSync(path.join(stagePartsDir, `${id}.png`), PNG.sync.write(texture));
+      return bounds;
+    }
     const cropped = new PNG({ width: cw, height: ch });
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
@@ -172,7 +178,7 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
       }
     }
     fs.writeFileSync(path.join(stagePartsDir, `${id}.png`), PNG.sync.write(cropped));
-    return { x: x0, y: y0, w: cw, h: ch };
+    return bounds;
   }
 
   function registerPart({
@@ -263,5 +269,5 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
     }
   }
 
-  return { registerPart, writeAvatar, commit, abort };
+  return { registerPart, writeAvatar, commit, abort, compositePng };
 }

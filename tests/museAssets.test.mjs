@@ -16,9 +16,32 @@ test('all 50 parts have visible pixels, valid bounds and ordered masks', () => {
     if (clipBy) assert.ok(ids.has(clipBy), id);
     ids.add(id);
     const img = png('public/' + part.src);
-    assert.deepEqual([w, h], [img.width, img.height], id);
+    const scale = /^(eye_|brow_|nose$|mouth_(?!teeth))/.test(id) ? 3 : 1;
+    assert.deepEqual([w * scale, h * scale], [img.width, img.height], id);
     assert.ok(x >= 0 && y >= 0 && x + w <= rig.canvasWidth && y + h <= rig.canvasHeight, id);
     assert.ok(img.data.some((v, i) => i % 4 === 3 && v > 32), id);
+  }
+});
+
+test('both eyes share the same light source and clip all lens layers to the lids', () => {
+  for (const side of ['L', 'R']) {
+    const eye = name => rig.parts.find(p => p.id === `eye_${side}_${name}`);
+    const [cx, cy] = eye('iris').pivot;
+    for (const name of ['iris', 'iris_glow', 'highlight_main', 'highlight_sub', 'starry']) {
+      assert.equal(eye(name).clipBy, eye('sclera').id);
+    }
+    const glint = eye('highlight_main');
+    const { x, y, w, h } = glint.bounds;
+    const img = png('public/' + glint.src);
+    let pixels = 0;
+    for (let i = 0; i < img.width * img.height; i++) {
+      if (img.data[i * 4 + 3] < 230) continue;
+      const px = x + (i % img.width) * w / img.width;
+      const py = y + Math.floor(i / img.width) * h / img.height;
+      assert.ok(px < cx && py < cy, `misplaced catchlight in ${side} eye`);
+      pixels++;
+    }
+    assert.ok(pixels > 0);
   }
 });
 

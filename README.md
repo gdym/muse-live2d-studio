@@ -33,9 +33,9 @@ npm run test:pet   # desktop-pet bridge unit tests
 
 ## Rebuild the Muse character pack
 
-The six chroma-green source sheets live in `assets-src/muse/`
+The five chroma-green source sheets used for regeneration live in `assets-src/muse/`
 (`master_front.png`, `sheet1_clean_body.png`, `sheet2_back_hair_tail.png`,
-`sheet3_front_hair_fins.png`, `expr_happy_open.png`, `expr_pout_starry.png`).
+`sheet3_front_hair_fins.png`, `expr_happy_open.png`).
 Regenerate the 50 parts + `rig.json` with:
 
 ```bash
@@ -44,8 +44,10 @@ node scripts/recipes/muse.recipe.mjs
 
 The recipe uses `@napi-rs/canvas` at build time to trace the original silhouettes,
 extend artwork behind moving layers and draw independent facial features.
-The six sheets share an 864×1152 coordinate system. The face axis is x=405,
+The sheets share an 864×1152 coordinate system. The face axis is x=405,
 with extra space on the right for the tail.
+Eye layers, brows, nose and drawn mouth features use 3× texture resolution.
+Their rig bounds are expressed in the original sheet coordinates.
 
 Regeneration writes `public/characters/muse/` and a masked neutral preview at
 `assets-src/muse/composite-check.png`. Run `npm run check:packs` and
