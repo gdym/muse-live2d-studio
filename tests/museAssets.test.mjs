@@ -45,6 +45,31 @@ test('both eyes share the same light source and clip all lens layers to the lids
   }
 });
 
+test('neutral jaw tapers below the cheeks and both eyes fit the narrower face', () => {
+  const face = rig.parts.find(p => p.id === 'face_base');
+  const img = png('public/' + face.src);
+  function widthAt(y) {
+    const row = (y - face.bounds.y) * img.width;
+    let width = 0;
+    for (let x = 0; x < img.width; x++) {
+      if (img.data[4 * (row + x) + 3] >= 128) width++;
+    }
+    return width;
+  }
+  const cheekWidth = widthAt(rig.parts.find(p => p.id === 'nose').pivot[1]);
+  const jawWidth = widthAt(rig.mouthCenter[1]);
+  assert.ok(jawWidth > 0.75 * cheekWidth && jawWidth < 0.85 * cheekWidth);
+  for (const side of ['L', 'R']) {
+    const mask = rig.parts.find(p => p.id === `eye_${side}_sclera`);
+    const { w, h } = mask.bounds;
+    const faceWidth = widthAt(mask.pivot[1]);
+    // Bounds include two pixels of padding on all four sides.
+    assert.ok(w - 4 < 0.28 * faceWidth);
+    assert.ok(h - 4 < 0.69 * (w - 4));
+    assert.deepEqual(mask.pivot, rig[`eye${side}Center`]);
+  }
+});
+
 test('neutral composite retains the original outline and solid interior', () => {
   const master = png('assets-src/muse/master_front.png');
   const check = png('assets-src/muse/composite-check.png');

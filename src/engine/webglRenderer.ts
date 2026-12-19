@@ -80,9 +80,15 @@ interface TailSpineMetrics {
   maxProj: number;
 }
 
+interface EyeAnchor {
+  center: RigManifest['eyeLCenter'];
+  scaleX: number;
+  scaleY: number;
+}
+
 interface UnifiedRigAnchors {
-  eyeL: RigManifest['eyeLCenter'];
-  eyeR: RigManifest['eyeRCenter'];
+  eyeL: EyeAnchor;
+  eyeR: EyeAnchor;
   headBase0X: number;
   headBase0Y: number;
   neckBase0X: number;
@@ -618,9 +624,20 @@ function computeUnifiedAnchors(
   const finR = partMap.get('head_fin_R');
   const headdressBase = partMap.get('maid_headdress_base') ?? partMap.get('maid_headdress');
 
+  // Blink and gaze coefficients are authored for a 46 x 32 opening.
+  // Exclude the two pixels of transparent pack padding on each edge.
+  function eyeAnchor(side: 'L' | 'R'): EyeAnchor {
+    const bounds = partMap.get(`eye_${side}_sclera`)?.meta.bounds;
+    return {
+      center: side === 'L' ? manifest.eyeLCenter : manifest.eyeRCenter,
+      scaleX: bounds && bounds.w > 4 ? (bounds.w - 4) / 46 : manifest.deformScale,
+      scaleY: bounds && bounds.h > 4 ? (bounds.h - 4) / 32 : manifest.deformScale,
+    };
+  }
+
   return {
-    eyeL: manifest.eyeLCenter,
-    eyeR: manifest.eyeRCenter,
+    eyeL: eyeAnchor('L'),
+    eyeR: eyeAnchor('R'),
     headBase0X,
     headBase0Y,
     neckBase0X,
@@ -1472,7 +1489,8 @@ export class Live2DWebGLRenderer {
     let sparkleBoost = 0;
 
     const isLeftPart = part.sideSign >= 0;
-    const [eyeX, eyeY] = isLeftPart ? anchors.eyeL : anchors.eyeR;
+    const eye = isLeftPart ? anchors.eyeL : anchors.eyeR;
+    const [eyeX, eyeY] = eye.center;
     const eyeOpen = isLeftPart ? openL : openR;
     const eyeSmile = isLeftPart ? smileL : smileR;
     const eyeWidthScale = 1 - Math.max(0, -ax * part.sideSign) * 0.10;
@@ -1975,24 +1993,24 @@ export class Live2DWebGLRenderer {
         case PartRole.EYE_GENERIC: {
           // Use sheet-space coordinates for the opening and both lash lines.
           // Independent UVs would detach the lower lashes during a blink.
-          const dx = Math.min(1, Math.abs(x - eyeX) / (23 * ds));
+          const dx = Math.min(1, Math.abs(x - eyeX) / (23 * eye.scaleX));
           const arch = 1 - dx * dx;
-          const seam = eyeY + ds * (5 + (1.6 - 8.6 * eyeSmile) * arch);
-          const upper = eyeY + ds * (-2 - 12 * arch);
+          const seam = eyeY + eye.scaleY * (5 + (1.6 - 8.6 * eyeSmile) * arch);
+          const upper = eyeY + eye.scaleY * (-2 - 12 * arch);
           if (role === PartRole.EYE_CLOSED) {
-            y += (1 - eyeSmile) * 8.6 * ds * arch;
+            y += (1 - eyeSmile) * 8.6 * eye.scaleY * arch;
           } else if (role === PartRole.EYE_CREASE) {
-            y += (seam - upper) * (1 - aperture) * 0.64 - eyeSmile * ds;
+            y += (seam - upper) * (1 - aperture) * 0.64 - eyeSmile * eye.scaleY;
           } else {
-            const lift = Math.max(0, Math.min(1, (y - eyeY) / (14 * ds)));
-            y -= eyeSmile * 4.2 * ds * arch * lift;
+            const lift = Math.max(0, Math.min(1, (y - eyeY) / (14 * eye.scaleY)));
+            y -= eyeSmile * 4.2 * eye.scaleY * arch * lift;
             // Preserve the thickness of the ink above the upper eyelid.
             const thickness = role === PartRole.EYE_LASHES_UPPER
               ? Math.max(0, upper - y) * 0.8 : 0;
             y = seam + (y - seam) * aperture - thickness * (1 - aperture);
             if (role === PartRole.EYE_LASHES_UPPER) {
               const wing = Math.pow(isLeftPart ? u : 1 - u, 2.2);
-              y += p.ParamLashWiggle * 1.8 * ds * wing;
+              y += p.ParamLashWiggle * 1.8 * eye.scaleY * wing;
             }
           }
           x = eyeX + (x - eyeX) * eyeWidthScale;
@@ -2016,8 +2034,8 @@ export class Live2DWebGLRenderer {
           }
           const inertia = role === PartRole.EYE_HIGHLIGHT_MAIN ? 1.8
             : role === PartRole.EYE_HIGHLIGHT_SUB ? 0.4 : 1;
-          const gazeX = (p.ParamEyeBallX * 6.8 + p.ParamEyeJellyX * inertia) * ds;
-          const gazeY = (-p.ParamEyeBallY * 4.6 + p.ParamEyeJellyY * inertia) * ds;
+          const gazeX = (p.ParamEyeBallX * 6.8 + p.ParamEyeJellyX * inertia) * eye.scaleX;
+          const gazeY = (-p.ParamEyeBallY * 4.6 + p.ParamEyeJellyY * inertia) * eye.scaleY;
           const squash = (p.ParamEyeJellyX - p.ParamEyeJellyY) * 0.024;
           x = eyeX + ((x - eyeX) * (1 + squash) + gazeX) * eyeWidthScale;
           y = eyeY + (y - eyeY) * (1 - squash) + gazeY;
