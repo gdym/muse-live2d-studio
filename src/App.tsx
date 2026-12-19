@@ -147,6 +147,13 @@ function getIsMobileViewport(): boolean {
   return window.innerWidth < 1024;
 }
 
+// Leave room for the fluke on portrait screens and the toolbar below the shoes.
+function defaultView(mobile: boolean) {
+  return mobile
+    ? { zoom: 0.96, panX: -0.045, panY: 0.04 }
+    : { zoom: 0.85, panX: 0, panY: 0 };
+}
+
 function isLocalBridgeHost(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname;
@@ -265,6 +272,7 @@ export function App() {
   const [iphoneConnecting, setIphoneConnecting] = useState<boolean>(false);
   const [activeExpressionId, setActiveExpressionId] = useState<string>('default');
   const [activeVowelId, setActiveVowelId] = useState<VowelPreset['id'] | null>('REST');
+  const initialView = defaultView(getIsMobileViewport());
   const [renderOptions, setRenderOptions] = useState<RenderOptions>(() => ({
     showMeshWireframe: false,
     showPivots: false,
@@ -272,9 +280,9 @@ export function App() {
     backgroundStyle: initialQueryRef.current.obsMode
       ? 'transparent'
       : initialQueryRef.current.backgroundStyle ?? 'studio',
-    zoom: initialQueryRef.current.zoom ?? (getIsMobileViewport() ? 1.18 : 0.88),
-    panX: initialQueryRef.current.panX ?? 0,
-    panY: initialQueryRef.current.panY ?? (getIsMobileViewport() ? -0.02 : -0.06),
+    zoom: initialQueryRef.current.zoom ?? initialView.zoom,
+    panX: initialQueryRef.current.panX ?? initialView.panX,
+    panY: initialQueryRef.current.panY ?? initialView.panY,
   }));
 
   const [physicsConfig, setPhysicsConfig] = useState<PhysicsConfig>(() => ({
@@ -614,9 +622,7 @@ export function App() {
       setIsMobile(e.matches);
       setRenderOptions((p) => ({
         ...p,
-        zoom: e.matches ? 1.18 : 0.88,
-        panX: 0,
-        panY: e.matches ? -0.02 : -0.06,
+        ...defaultView(e.matches),
       }));
     };
     mq.addEventListener('change', onChange);
@@ -1392,9 +1398,7 @@ export function App() {
   const handleResetView = useCallback(() => {
     setRenderOptions((p) => ({
       ...p,
-      zoom: isMobileRef.current ? 1.18 : 0.88,
-      panX: 0,
-      panY: isMobileRef.current ? -0.02 : -0.06,
+      ...defaultView(isMobileRef.current),
     }));
   }, []);
 

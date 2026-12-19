@@ -135,6 +135,7 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
   fs.mkdirSync(stagePartsDir, { recursive: true });
 
   const partsMeta = [];
+  const sanityLayers = new Map();
   const compositePng = createEmpty(width, height);
   let nextZ = 0;
 
@@ -151,10 +152,7 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
       }
     }
     if (maxX < minX || maxY < minY) {
-      minX = Math.floor(width / 2) - 1;
-      minY = Math.floor(height / 4) - 1;
-      maxX = minX + 3;
-      maxY = minY + 3;
+      throw new Error(`Empty character part: ${id}`);
     }
     const x0 = Math.max(0, minX - pad);
     const y0 = Math.max(0, minY - pad);
@@ -199,7 +197,13 @@ export function createAtomicPackWriter(targetDir, packId, width, height) {
     if (clipBy) meta.clipBy = clipBy;
     partsMeta.push(meta);
     if (includeInSanity && visible && opacity > 0) {
+      // Mirror the WebGL stencil test. The iris disc and neck shadow
+      // deliberately extend past the visible edges of their masks.
+      const mask = sanityLayers.get(clipBy);
+      if (clipBy && !mask) throw new Error(`Missing mask ${clipBy} for ${id}`);
+      sanityLayers.set(id, png);
       for (let i = 0; i < width * height * 4; i += 4) {
+        if (mask && mask.data[i + 3] < 0.32 * 255) continue;
         const sa = (png.data[i + 3] / 255) * opacity;
         if (sa <= 0.001) continue;
         const da = compositePng.data[i + 3] / 255;

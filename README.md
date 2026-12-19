@@ -42,8 +42,16 @@ Regenerate the 50 parts + `rig.json` with:
 node scripts/recipes/muse.recipe.mjs
 ```
 
-This writes `public/characters/muse/` and a composite sanity image at
-`assets-src/muse/composite-check.png`.
+The recipe uses `@napi-rs/canvas` at build time to trace the original silhouettes,
+extend artwork behind moving layers and draw independent facial features.
+The six sheets share an 864×1152 coordinate system. The face axis is x=405,
+with extra space on the right for the tail.
+
+Regeneration writes `public/characters/muse/` and a masked neutral preview at
+`assets-src/muse/composite-check.png`. Run `npm run check:packs` and
+`node --test tests/museAssets.test.mjs` to check the part files, stencil order,
+landmarks and silhouette coverage. Inspect the preview and test blinks,
+vowels, head turns and arm swings in the studio before publishing.
 
 ## Deploy (Cloudflare Workers Static Assets)
 

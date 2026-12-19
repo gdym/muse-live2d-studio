@@ -498,7 +498,7 @@ function classifyPartRole(meta: Live2DPartMeta): {
   if (id === 'skirt_pleated') {
     return { role: PartRole.SKIRT_PLEATED, sideSign: 0, isExactId: true };
   }
-  if (id.startsWith('skirt_') || id.startsWith('apron_') || id.startsWith('lace_')) {
+  if (id.startsWith('skirt_') || id.startsWith('apron_') || id.startsWith('waist_bow_back_') || id.startsWith('lace_')) {
     return { role: PartRole.CLOTH_SWAY, sideSign, isExactId: false };
   }
   if (id.startsWith('strap_')) {
@@ -1513,11 +1513,11 @@ export class Live2DWebGLRenderer {
     } else if (role === PartRole.MOUTH_POUT) {
       opacity *= this.fOpenAlpha * this.fPoutBlend;
     } else if (role === PartRole.MOUTH_CAVITY || role === PartRole.MOUTH_TONGUE) {
-      opacity *= this.fOpenAlpha * (1 - this.fPoutBlend * 0.96);
+      opacity *= this.fOpenAlpha * (1 - this.fPoutBlend);
     } else if (role === PartRole.MOUTH_TEETH) {
       opacity *=
         this.fOpenAlpha *
-        (1 - this.fPoutBlend * 0.96) *
+        (1 - this.fPoutBlend) *
         Math.max(0.18, 1 - mouthPucker * 0.65 - mouthFunnel * 0.35);
     } else if (role === PartRole.MOUTH_GENERIC) {
       opacity *= Math.max(0.15, this.fOpenAlpha);
